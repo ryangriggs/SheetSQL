@@ -1,0 +1,1 @@
+{"name":"sheetsql-live","version":"0.1.0","private":true,"type":"module","scripts":{"dev":"vite --host 127.0.0.1","build":"vite build","preview":"vite preview","test":"node --test tests/*.test.js"},"dependencies":{"codemirror":"5.65.16","sql.js":"1.13.0","sql-formatter":"^15.0.0"},"devDependencies":{"vite":"^6.0.0"}}

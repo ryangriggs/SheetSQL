@@ -1,0 +1,119 @@
+
+> sheetsql-live@0.1.0 test
+> node --test tests/*.test.js
+
+TAP version 13
+# SQL test engine: Node SQLite (fallback; WASM not installed)
+# (node:767) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: extract a spreadsheet ID and refuse non-Google URLs
+ok 1 - extract a spreadsheet ID and refuse non-Google URLs
+  ---
+  duration_ms: 4.143448
+  type: 'test'
+  ...
+# Subtest: tokenizer handles literal semicolons, escaped quotes and comments
+ok 2 - tokenizer handles literal semicolons, escaped quotes and comments
+  ---
+  duration_ms: 0.48253
+  type: 'test'
+  ...
+# Subtest: sheet headers, duplicate names, generic columns, sparse rows and leading zeroes
+ok 3 - sheet headers, duplicate names, generic columns, sparse rows and leading zeroes
+  ---
+  duration_ms: 3.230083
+  type: 'test'
+  ...
+# Subtest: cross-document SELECT with fully qualified names and LEFT JOIN
+ok 4 - cross-document SELECT with fully qualified names and LEFT JOIN
+  ---
+  duration_ms: 5.037534
+  type: 'test'
+  ...
+# Subtest: SELECT with no matches still has column headers
+ok 5 - SELECT with no matches still has column headers
+  ---
+  duration_ms: 3.413894
+  type: 'test'
+  ...
+# Subtest: cross-document UPDATE JOIN produces only two exact cell writes
+ok 6 - cross-document UPDATE JOIN produces only two exact cell writes
+  ---
+  duration_ms: 3.598075
+  type: 'test'
+  ...
+# Subtest: JOIN WHERE predicate filters updates; duplicate matching rows abort
+ok 7 - JOIN WHERE predicate filters updates; duplicate matching rows abort
+  ---
+  duration_ms: 1.302698
+  type: 'test'
+  ...
+# Subtest: INSERT, INSERT SELECT, and sheet expansion
+ok 8 - INSERT, INSERT SELECT, and sheet expansion
+  ---
+  duration_ms: 0.836691
+  type: 'test'
+  ...
+# Subtest: MySQL UPSERT updates existing keys and inserts new keys
+ok 9 - MySQL UPSERT updates existing keys and inserts new keys
+  ---
+  duration_ms: 1.201558
+  type: 'test'
+  ...
+# Subtest: configured key is non-null for modifying queries; duplicate key source still selectable
+ok 10 - configured key is non-null for modifying queries; duplicate key source still selectable
+  ---
+  duration_ms: 1.237221
+  type: 'test'
+  ...
+# Subtest: DELETE is reversible logical row deletion; contiguous writes combine
+ok 11 - DELETE is reversible logical row deletion; contiguous writes combine
+  ---
+  duration_ms: 0.961915
+  type: 'test'
+  ...
+# Subtest: undo verifies entire target raw contents and refuses unrelated concurrent edits
+ok 12 - undo verifies entire target raw contents and refuses unrelated concurrent edits
+  ---
+  duration_ms: 0.622426
+  type: 'test'
+  ...
+# Subtest: formula protection refuses updates and deletion of formula rows, allows unrelated writes
+ok 13 - formula protection refuses updates and deletion of formula rows, allows unrelated writes
+  ---
+  duration_ms: 0.983888
+  type: 'test'
+  ...
+# Subtest: no-op UPDATE reports zero changed rows; SQL NULL becomes a clear operation
+ok 14 - no-op UPDATE reports zero changed rows; SQL NULL becomes a clear operation
+  ---
+  duration_ms: 1.020412
+  type: 'test'
+  ...
+# Subtest: reject unsafe/unimplemented statements and duplicate unqualified sheet names
+ok 15 - reject unsafe/unimplemented statements and duplicate unqualified sheet names
+  ---
+  duration_ms: 0.270137
+  type: 'test'
+  ...
+# Subtest: empty and headerless sheets insert at correct physical row
+ok 16 - empty and headerless sheets insert at correct physical row
+  ---
+  duration_ms: 0.590799
+  type: 'test'
+  ...
+# Subtest: schema commands and quoted identifiers
+ok 17 - schema commands and quoted identifiers
+  ---
+  duration_ms: 0.362243
+  type: 'test'
+  ...
+1..17
+# tests 17
+# suites 0
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 119.593676
