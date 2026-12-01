@@ -1,0 +1,169 @@
+# SheetSQL Live — design and development handoff
+
+**Baseline:** v0.1.0 developer preview, November 30, 2026.  
+**Purpose of this file:** Place in the repository root beside `README.md` and `package.json`. Use it to resume development with a new ChatGPT/Codex session. The existing source is the implementation baseline; this document captures the agreed product requirements, rationale, limitations and next steps. Do not replace working source with a new scaffold unnecessarily.
+
+## 1. Product objective
+
+Build a compact SQL workbench for **live Google Sheets**, not a generic spreadsheet import/export or analytics application. The motivating use case is reconciling data between spreadsheets and updating selected live cells without downloading, manipulating, re-uploading or manually merging workbooks. The user wants to keep the actual Google spreadsheet open in another browser window and watch committed SQL modifications appear through Google's collaboration interface.
+
+The initial use case is merging field inspection results into a master inventory of approximately 16,657 water service addresses, updating only selected service/customer material fields and missing inspection dates, leaving all other data intact. The user tried SQL Cell and found it unsuitable, and does not want to authorize access to every spreadsheet in the organization.
+
+## 2. Non-negotiable architecture and requirements
+
+- Static, client-side SPA, deployable to GitHub Pages; no backend, application accounts, shared OAuth credentials, shared API quota or subscription.
+- Every user/organization registers its own Google Cloud application. Store the OAuth client ID, numeric project number and restricted Picker API key in localStorage. Never require/store a client secret or service account private key.
+- Request only `https://www.googleapis.com/auth/drive.file`. Authorize specific spreadsheet documents, not the user's entire Drive or all spreadsheets. Pasting a normal sharing URL identifies a document; Google Picker grants file access where necessary. Private documents are supported subject to the user's actual permissions and Workspace policies.
+- Multiple spreadsheet documents connected simultaneously. Each document is a separate SQL database with a unique user-defined alias; each tab is a table; each column is a field. Support cross-database joins and single-target writes sourcing other databases.
+- Per-tab checkbox: **Use first row as column names**. When disabled, expose columns as A, B, C, ..., Z, AA, etc., and include the first row as data.
+- MySQL-oriented syntax, explicitly documented subset rather than falsely claiming full compatibility. Preserve backtick-quoted identifiers, including sheet and header names with spaces.
+- Google Sheets remains the source of truth. Browser SQLite is a temporary query execution engine; never overwrite the entire workbook to perform ordinary SQL modifications.
+- SELECT is read-only, displaying only a local result grid. Sorting the local grid must never reorder the original Google sheet.
+- INSERT, UPDATE, DELETE and UPSERT must stage a change preview before any remote write. Show rows created, changed and deleted, and exact affected cells/values; Commit writes to the original document, Cancel discards the plan. Report affected-row counts after commit, not a SELECT-style result set.
+- Preserve unrelated cells, formulas, formatting, notes, validation and row positions wherever possible. Write only the intended cells. Never silently choose an arbitrary source record when a merge has duplicate matches.
+- Support undo of committed modifications against the actual Google sheet. Native Google Sheets Ctrl+Z cannot be guaranteed through the REST API; application-level inverse writes are the chosen mechanism, with version history as an additional manual recovery option.
+
+## 3. UI specification
+
+Desktop-oriented utilitarian interface, comparable to a lightweight HeidiSQL/phpMyAdmin workbench. Avoid unnecessarily large cards, padding or result rows.
+
+- Top toolbar: connection status, API settings, Authorize Google, spreadsheet URL, database alias, Connect, undo and links to open original documents.
+- Left database explorer: expandable database aliases, tabs and columns; per-tab header checkbox; local key configuration (including composite keys); insert quoted identifiers into editor.
+- Main editor: SQL syntax highlighting, formatting, execute selected text or current statement, Ctrl+Enter. Resizable layout panels. Multiple query tabs, query history and richer autocomplete are possible later enhancements, not established v0.1.0 features.
+- Compact result area: sortable column headers, draggable/resizable column widths, pagination, execution status and affected-row count. SELECT results are local only.
+- Mutation preview: separate from SELECT results, show creation/modification/deletion totals and before/after values, with access to all changes through pagination. Clearly indicate no changes written yet. Commit and Cancel actions.
+- After commit, report rows affected and cells written. Provide undo status and useful errors; do not claim successful writes until confirmed by Google.
+
+## 4. Example SQL and required semantics
+
+```sql
+SELECT db1.sheet2.columnC, db2.sheet1.columna
+FROM db1.sheet2
+LEFT JOIN db2.sheet1 ON db1.sheet2.id = db2.sheet1.db1_id;
+```
+
+```sql
+UPDATE inventory.Addresses a
+JOIN fieldwork.Inspections i ON a.Address = i.Address
+SET a.ServiceMaterial = i.ServiceMaterial,
+    a.CustomerMaterial = i.CustomerMaterial,
+    a.InspectionDate = COALESCE(a.InspectionDate, i.InspectionDate);
+```
+
+The above assumes blank inspection dates are SQL NULL; empty strings, inconsistent address spellings, case sensitivity and duplicate keys must be checked before a real merge. Do not blindly normalize or overwrite values. Reject UPDATE JOIN when multiple source rows match one destination row.
+
+```sql
+INSERT INTO db1.sheet2 (id, columnC) VALUES (101, 'New value');
+INSERT INTO db1.sheet2 (id, columnC) SELECT id, columna FROM db2.sheet1;
+INSERT INTO db1.sheet2 (id, columnC) VALUES (101, 'New value')
+ON DUPLICATE KEY UPDATE columnC = VALUES(columnC);
+DELETE FROM db1.sheet2 WHERE id = 101;
+SHOW DATABASES;
+SHOW TABLES FROM db1;
+DESCRIBE db1.sheet2;
+```
+
+Configure a local unique key before UPSERT. Google Sheets has no native SQL primary key; the local engine must enforce configured keys for mutations and reject existing duplicates. Composite keys supported. A reserved `_row` virtual spreadsheet row-number column was proposed during design; verify current source before assuming it is implemented or exposing it to users. Never allow SQL to mutate internal mapping identities.
+
+## 5. Execution and write pipeline
+
+1. Fetch current Google grid data (effective and user-entered values). Current implementation fetches all connected workbooks before each query. Optimize to referenced tables later, not at the expense of correctness.
+2. Build temporary relational snapshots, attach databases by alias and preserve internal row-to-physical-row/column mapping. Preserve literal numeric-looking strings and distinguish actual blank cells from strings. SQL SELECT uses calculated formula values.
+3. Execute one supported SQL statement locally. For mutations, compare pre/post records and generate a cell-level changeset with original typed values and exact destination coordinates. Reject unsupported syntax or ambiguous/unsafe writes.
+4. Render preview. Cancel makes no write. Commit refreshes and revalidates the snapshots; stale plans must be rejected rather than silently applied.
+5. Send a single `spreadsheets.batchUpdate` for the destination workbook, with `updateCells` requests and a `userEnteredValue` field mask. Group contiguous ranges. Grow the grid only when needed. Current safety limit: 2 MB serialized batch; reject oversized operations rather than silently fragment atomicity.
+6. On confirmed success, report counts and store inverse changes in the session undo journal. On uncertain network outcome, instruct the user to inspect the original sheet; never automatically retry an uncertain INSERT or other mutation.
+7. Undo checks expected post-commit contents and sends inverse changes. It is a compensating write, not a true database rollback.
+
+### Important constraints
+
+- Google Sheets does not provide SQL isolation, row locks, cross-document transactions or an atomic cell compare-and-swap. Revalidation reduces but cannot eliminate races between read and write. Avoid concurrent edits during critical merges. Each mutation may read multiple databases but writes one destination table in v0.1.0.
+- DELETE currently means logical deletion: clear record values, preserve physical row, formatting and reference positions; ignore blank rows in SQL. This was an implementation decision for reversibility, not an explicit user requirement. Physical deletion is a future design question. Undo of insertion clears values but does not shrink grid capacity.
+- Formula or detected derived/array cells are protected against overwrite/clear. Deleting a formula-containing record is rejected. Unrelated updates on formula rows are permitted. Strings beginning with `=` are literal strings. Explicit formula-writing syntax was discussed but not implemented as a requirement for v0.1.0.
+- Undo journal currently lives in memory and is lost on reload/sign-out. It rejects conflicting changes rather than overwriting newer edits. User's broader desire for all changes to be undoable remains limited by Google API semantics; do not imply native Ctrl+Z or comprehensive structural undo works.
+- In-memory snapshots are not persistently cached. Connection metadata, query text and key/header settings persist locally.
+
+## 6. Google OAuth, credentials and quotas
+
+The end user supplies their own project, so its API usage consumes their project quota rather than the developer's. No default/shared application credentials. A pasted spreadsheet link alone is not authorization. `drive.file` grants access to the selected entire document, not individual tabs. Prior grants can remain valid after a local disconnect.
+
+User specifically requested OAuth persistence for repeat use. The implementation offers **Remember unexpired OAuth access token** in localStorage as an opt-in. Default is in-memory token storage. Google Identity Services browser token flow returns expiring access tokens, not refresh tokens. Reuse a saved unexpired token; once expired, user must authorize again (existing Google consent may be reused). Do not promise indefinite authentication. Tokens in localStorage are exposed to scripts on the same origin; GitHub Pages repositories under one username.github.io share an origin. Prefer a trusted dedicated origin and avoid unnecessary token persistence. Sign-out clears local token but does not revoke Google grants.
+
+### Setup instructions for users
+
+1. Create/select project at https://console.cloud.google.com/projectcreate .
+2. Get the **numeric project number** at https://console.cloud.google.com/iam-admin/settings (not the textual project ID).
+3. Enable Google Sheets API, Google Drive API and Google Picker API from https://console.cloud.google.com/apis/library .
+4. Configure branding, audience and data access at https://console.cloud.google.com/auth/overview . Internal for eligible Workspace-only use; External otherwise, with test users added as applicable. Configure `drive.file` only.
+5. Create Web application OAuth client at https://console.cloud.google.com/auth/clients . Authorized JavaScript origin: `https://USERNAME.github.io` (no repository path or trailing slash); local dev `http://127.0.0.1:5173` if needed. Leave redirect URI empty for the GIS token popup. Copy client ID only.
+6. Create restricted browser API key at https://console.cloud.google.com/apis/credentials . Restrict to website referrers and Picker API (the app uses bearer authorization for Sheets requests). Check current Picker restriction guidance if errors occur, including whether `https://docs.google.com/*` is required for the Picker iframe. Do not broaden restrictions unnecessarily. All three settings must belong to the same project.
+7. Save client ID, numeric project number and API key in SheetSQL settings; authorize, paste spreadsheet link, assign alias and select the exact intended file in Picker if needed.
+
+Official references:
+- https://developers.google.com/identity/oauth2/web/guides/use-token-model
+- https://developers.google.com/workspace/drive/picker/guides/web-picker
+- https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+- https://developers.google.com/workspace/sheets/api/reference/limits
+- https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate
+
+## 7. Actual v0.1.0 implementation baseline
+
+Use the delivered archive `sheetsql-live-v0.1.0.zip` and its README, not the more elaborate conceptual folder structure discussed earlier.
+
+```text
+index.html
+package.json
+vite.config.js
+README.md
+LICENSE
+src/core.js       SQL lexing/translation, snapshots, execution, changesets, batch planning, undo checks
+src/google.js     GIS OAuth, Picker and Sheets requests
+src/main.js       UI, database explorer, editor, grids, preview/commit and session undo
+src/styles.css    compact interface styling
+tests/core.test.js
+test-results.txt
+.github/workflows/deploy.yml
+```
+
+Stack: vanilla JavaScript ES modules, Vite, CodeMirror, sql.js (SQLite WASM). The current implementation has its own core SQL translation and UI; earlier proposals for Bootstrap, Tabulator, node-sql-parser and sql-formatter are not mandatory dependencies. Check package.json before making changes. MIT license.
+
+Current support: up to 10 database aliases; 200 result rows per page; SELECT, joins, aggregates, ordinary SQLite-compatible subqueries, INSERT VALUES/SELECT, UPDATE, one-source INNER UPDATE JOIN, DELETE, UPSERT with configured key, SHOW DATABASES/TABLES, DESCRIBE, CASE/COALESCE/IFNULL/limited CONCAT/IF. One statement at a time. No full MySQL semantics, multi-target writes, UPDATE LEFT JOIN, DDL, stored procedures, CTE-prefixed statements, SQL BEGIN/COMMIT/ROLLBACK, RETURNING. SQLite case/typing/coercion/date semantics differ from MySQL. Dates are numeric Sheets serials; booleans become 0/1. Use standard single-quoted literals and doubled quotes, not MySQL backslash escaping. SQL runs on browser main thread currently.
+
+## 8. Build and deployment
+
+Node.js 22+ for development. From repository root:
+
+```sh
+npm install
+npm test
+npm run dev
+npm run build
+```
+
+Vite emits `dist/`, configured for relative base paths. GitHub Actions workflow installs, tests, builds and deploys Pages on push to main or manual trigger. Select Settings → Pages → Source → GitHub Actions. No local npm build required for Pages; commit source and workflow, not node_modules/dist. Commit generated package-lock.json after successful dependency install for reproducible builds and consider switching CI to npm ci. No credentials in source, GitHub secrets or build logs. Actual hosted URL/username and deployment outcome have not been provided in this conversation.
+
+## 9. Validation status and immediate next steps
+
+Initial archive reported 17/17 core tests passing against native Node SQLite fallback. npm registry was unavailable during original generation, so the browser WASM build, actual browser UI, Google OAuth, Picker and live write/undo were **not validated**. No subsequent successful build or live test has been reported. Treat this as a developer preview, not production software. Check the user's working tree and any newer commits before changing anything.
+
+First priority: get a real dependency install/build and test run; inspect GitHub Actions logs if deployment failed. Verify browser auth and file-specific permission flow using two disposable spreadsheets. Never use the actual inventory until acceptance tests pass.
+
+### Acceptance test
+
+- `inventory.Addresses`: header `id, Address, Material, Unrelated`; rows `(1, One Main, Unknown, keep)`, `(2, Two Main, Lead, keep)`, `(3, Three Main, blank, keep)`.
+- `fieldwork.Inspections`: header `id, Material`; rows `(1, Copper)`, `(3, PVC)`.
+- Connect both aliases. Open destination in another browser window.
+- Run SELECT with cross-database LEFT JOIN; inspect and sort results, confirm no remote writes.
+- Run `UPDATE inventory.Addresses a JOIN fieldwork.Inspections i ON a.id = i.id SET a.Material = i.Material;` Expected: two changed records, two changed cells. Cancel and verify no remote modification.
+- Execute again, Commit; observe rows 2 and 4 update in Google Sheets; all unrelated values intact. Undo and verify previous values restored.
+- Test insert, insert-select, upsert, logical delete, headerless tab, duplicate source matches, duplicate keys, blank values, numeric-looking string IDs, protected/formula cells, and non-ASCII/space-containing headers.
+- Edit a relevant cell in Google after preview and before commit; stale plan must be rejected. Verify undo conflict rejection and behavior after reload/token expiration.
+- Verify result sorting/resizing, preview pagination, affected-row counts and read-only query network traffic. Test large inventory-scale reads and realistic batch sizes separately.
+
+## 10. Future work and scope discipline
+
+After live integration succeeds, prioritize referenced-table-only fetches, efficient sparse change batching, stronger tests for type fidelity/formula dependencies, worker-based SQL execution, cancellation, more SQL compatibility, local query history, persistent undo design if justified, and clearer schema/row addressing. Physical row deletion and structural DDL need explicit recovery/concurrency design. Optional export formats are secondary; do not let generic analytics/import/export distract from live Google Sheets reconciliation. Do not require users to use public sharing or grant broader OAuth scopes to work around bugs.
+
+## 11. Instructions for the next development agent
+
+Read this file and README.md, inspect actual source/package/tests and current git status. Preserve existing user changes. Work incrementally, test SQL and write planning separately from live integration. Explain any departure from agreed requirements. Never make live writes to valuable spreadsheets during automated tests. Keep credentials and bearer tokens out of logs and commits. Distinguish mocked/native SQLite tests from browser WASM and real Google integration. If continuing from a reported error, start with that error rather than redesigning the app.
