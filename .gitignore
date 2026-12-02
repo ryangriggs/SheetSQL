@@ -5,3 +5,4 @@ dist/
 connector/**/bin/
 connector/**/obj/
 connector/.publish-*/
+connector/.edge-smoke*/

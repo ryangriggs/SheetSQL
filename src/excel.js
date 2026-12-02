@@ -1,0 +1,63 @@
+export const EXCEL_BRIDGE_URL='http://127.0.0.1:55443';
+const SESSION_KEY='sheetsql.excel.session.v1';
+
+export class ExcelBridgeError extends Error {
+ constructor(message,{code='bridge_error',status=0,cause}={}){super(message,{cause});this.name='ExcelBridgeError';this.code=code;this.status=status;}
+}
+
+function browserSessionStorage(){try{return globalThis.sessionStorage;}catch{return null;}}
+async function loopbackPermissionDenied(){
+ if(globalThis.location?.protocol!=='https:'||!globalThis.navigator?.permissions?.query)return false;
+ try{return (await globalThis.navigator.permissions.query({name:'loopback-network'})).state==='denied';}catch{}
+ try{return (await globalThis.navigator.permissions.query({name:'local-network-access'})).state==='denied';}catch{}
+ return false;
+}
+
+export class ExcelBridgeClient {
+ constructor({endpoint=EXCEL_BRIDGE_URL,fetchImpl=globalThis.fetch?.bind(globalThis),storage=browserSessionStorage(),timeoutMs=4000}={}){
+  if(typeof fetchImpl!=='function')throw Error('A fetch implementation is required.');
+  this.endpoint=endpoint.replace(/\/$/,'');this.fetchImpl=fetchImpl;this.storage=storage;this.timeoutMs=timeoutMs;this.session=this.#restore();
+ }
+ get paired(){return !!this.session&&Date.parse(this.session.expiresAt)>Date.now();}
+ async health(){return this.#request('/v1/health',{operation:'health'});}
+ async pair(code){
+  code=String(code??'').replace(/\s/g,'');
+  if(!/^\d{8}$/.test(code))throw new ExcelBridgeError('Enter the eight-digit code shown by the connector.',{code:'invalid_pairing_code'});
+  const paired=await this.#request('/v1/pair',{operation:'pair',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+  if(paired.protocolVersion!=='1'||paired.tokenType!=='Bearer'||!paired.accessToken)throw new ExcelBridgeError('The connector returned an unsupported pairing response.',{code:'invalid_response'});
+  this.session={instanceId:paired.instanceId,accessToken:paired.accessToken,expiresAt:paired.expiresAt};this.#save();
+  return paired;
+ }
+ async validate(){
+  if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
+  try{return await this.#request('/v1/session',{operation:'session',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
+  catch(error){if(error.status===401)this.disconnect();throw error;}
+ }
+ async probe(){
+  const health=await this.health();
+  if(this.session&&health.instanceId!==this.session.instanceId)this.disconnect();
+  let session=null;if(this.paired)session=await this.validate();
+  return {health,session};
+ }
+ disconnect(){this.session=null;try{this.storage?.removeItem(SESSION_KEY);}catch{}}
+ async #request(path,{operation,method='GET',headers={},body}={}){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),this.timeoutMs);
+  let response;
+  try{
+   response=await this.fetchImpl(this.endpoint+path,{method,headers,body,mode:'cors',cache:'no-store',credentials:'omit',targetAddressSpace:'loopback',signal:controller.signal});
+  }catch(cause){
+   const timedOut=cause?.name==='AbortError';
+   const denied=!timedOut&&await loopbackPermissionDenied();
+   throw new ExcelBridgeError(timedOut?'The Excel connector did not respond in time.':denied?'This site is blocked from reaching the connector. Allow loopback or local network access in the browser site settings, then try again.':'Cannot reach the Excel connector. Start it, then allow loopback network access if your browser asks.',{code:timedOut?'bridge_timeout':denied?'loopback_permission_denied':'bridge_unreachable',cause});
+  }finally{clearTimeout(timer);}
+  let payload=null;try{payload=await response.json();}catch{}
+  if(!response.ok){let detail=payload?.error;throw new ExcelBridgeError(detail?.message||`The Excel connector rejected ${operation||'the request'} (${response.status}).`,{code:detail?.code||`http_${response.status}`,status:response.status});}
+  if(!payload||payload.protocolVersion!=='1')throw new ExcelBridgeError('The connector returned an unsupported response.',{code:'invalid_response',status:response.status});
+  return payload;
+ }
+ #restore(){
+  try{let value=JSON.parse(this.storage?.getItem(SESSION_KEY)||'null');if(value?.endpoint===this.endpoint&&value.instanceId&&value.accessToken&&Date.parse(value.expiresAt)>Date.now())return value;}catch{}
+  try{this.storage?.removeItem(SESSION_KEY);}catch{}return null;
+ }
+ #save(){try{this.storage?.setItem(SESSION_KEY,JSON.stringify({...this.session,endpoint:this.endpoint}));}catch{}}
+}

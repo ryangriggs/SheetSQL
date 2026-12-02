@@ -4,7 +4,7 @@ A static, client-side SQL workbench for **live Google Sheets documents**. A spre
 
 User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, JavaScript execution, write safety, and the clearly labeled planned Excel integration.
 
-Developer planning for the future Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). Its first checkpoint is available under [`connector/`](connector/): a self-contained C#/.NET 10 loopback process with health, pairing and session primitives, but no Excel access yet.
+Developer planning for the future Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). The current preview includes a self-contained C#/.NET 10 loopback process and an **Excel bridge** browser diagnostic with secure pairing, but no Excel workbook discovery or data access yet.
 JavaScript tabs can process fresh snapshots through the `tables` collection, send array output to the result grid, and stage cell assignments, record insertions and logical deletions through the same preview, stale-data check, commit and undo flow as SQL. The live Excel bridge remains planned.
 
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.
@@ -204,9 +204,11 @@ Expected preview: 2 changed rows, exactly 2 changed cells. Click Cancel; confirm
 - `src/javascript.js`: JavaScript table/assignment API, result validation and disposable Worker orchestration.
 - `src/js-worker.js`: isolated script execution entry point and captured console output.
 - `src/google.js`: GIS OAuth, file Picker, Google Sheets requests.
+- `src/excel.js`: loopback Excel connector transport, pairing and browser-tab session recovery.
 - `src/main.js`: browser application, database explorer, editor, grid, preview/commit and session undo.
 - `src/styles.css`: compact desktop-oriented interface.
 - `docs/`: static user documentation included in the production build.
 - `tests/core.test.js`: automated tests using mocked spreadsheet snapshots, with SQLite execution.
+- `tests/excel.test.js`: Excel connector browser-client transport and session tests.
 
 MIT license, proposed for this starter project. See `LICENSE`.

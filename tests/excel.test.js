@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {ExcelBridgeClient,ExcelBridgeError} from '../src/excel.js';
+
+const endpoint='http://127.0.0.1:55443';
+const future='2999-01-01T00:00:00Z';
+const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+class MemoryStorage {
+ constructor(){this.values=new Map();}
+ getItem(key){return this.values.get(key)??null;}
+ setItem(key,value){this.values.set(key,String(value));}
+ removeItem(key){this.values.delete(key);}
+}
+
+test('Excel bridge requests explicitly target loopback and omit credentials',async()=>{
+ let request;
+ let client=new ExcelBridgeClient({fetchImpl:async(url,options)=>{request={url,options};return response({protocolVersion:'1',connectorVersion:'1.0.0',instanceId:'one',excelStatus:'not-implemented'});},storage:new MemoryStorage()});
+ let health=await client.health();
+ assert.equal(health.instanceId,'one');
+ assert.equal(request.url,endpoint+'/v1/health');
+ assert.equal(request.options.targetAddressSpace,'loopback');
+ assert.equal(request.options.credentials,'omit');
+ assert.equal(request.options.mode,'cors');
+});
+
+test('Excel bridge pairing persists only the session and validates its bearer token',async()=>{
+ let storage=new MemoryStorage(),requests=[];
+ let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
+  requests.push({url,options});
+  if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'secret-token',expiresAt:future});
+  return response({protocolVersion:'1',instanceId:'one',origin:'https://app.example',expiresAt:future});
+ }});
+ await client.pair('1234 5678');
+ let session=await client.validate();
+ assert.equal(session.origin,'https://app.example');
+ assert.equal(requests[1].options.headers.Authorization,'Bearer secret-token');
+ let stored=[...storage.values.values()].join(' ');
+ assert.match(stored,/secret-token/);
+ assert.doesNotMatch(stored,/12345678/);
+ assert.equal(new ExcelBridgeClient({storage,fetchImpl:async()=>response({})}).paired,true);
+});
+
+test('Excel bridge probe forgets a session when the connector instance changes',async()=>{
+ let storage=new MemoryStorage();
+ let first=new ExcelBridgeClient({storage,fetchImpl:async()=>response({protocolVersion:'1',instanceId:'old',tokenType:'Bearer',accessToken:'token',expiresAt:future})});
+ await first.pair('12345678');
+ let calls=0,newClient=new ExcelBridgeClient({storage,fetchImpl:async()=>{calls++;return response({protocolVersion:'1',connectorVersion:'1.0.0',instanceId:'new',excelStatus:'not-implemented'});}});
+ let result=await newClient.probe();
+ assert.equal(result.session,null);
+ assert.equal(newClient.paired,false);
+ assert.equal(calls,1);
+});
+
+test('Excel bridge exposes structured connector errors and readable reachability errors',async()=>{
+ let rejected=new ExcelBridgeClient({storage:new MemoryStorage(),fetchImpl:async()=>response({protocolVersion:'1',error:{code:'pairing_failed',message:'The pairing code is invalid.'}},401)});
+ await assert.rejects(()=>rejected.pair('12345678'),error=>error instanceof ExcelBridgeError&&error.code==='pairing_failed'&&error.status===401);
+ let unreachable=new ExcelBridgeClient({storage:new MemoryStorage(),fetchImpl:async()=>{throw new TypeError('fetch failed');}});
+ await assert.rejects(()=>unreachable.health(),error=>error.code==='bridge_unreachable'&&/loopback network access/.test(error.message));
+});

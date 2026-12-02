@@ -50,14 +50,30 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-app.MapGet("/v1/health", () => new HealthResponse(
-    BridgeProtocol.Version,
-    BridgeProtocol.ConnectorVersion,
-    pairing.InstanceId,
-    "not-implemented"));
+app.MapMethods("/v1/health", ["OPTIONS"], (HttpContext context) =>
+    Preflight(context, "GET, OPTIONS", allowAuthorization: false));
+
+app.MapGet("/v1/health", (HttpContext context) =>
+{
+    if (context.Request.Headers.ContainsKey("Origin"))
+    {
+        if (!TryRequestOrigin(context, out var origin))
+        {
+            return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+        }
+
+        AllowOrigin(context, origin, "GET, OPTIONS", allowAuthorization: false);
+    }
+
+    return Results.Json(new HealthResponse(
+        BridgeProtocol.Version,
+        BridgeProtocol.ConnectorVersion,
+        pairing.InstanceId,
+        "not-implemented"));
+});
 
 app.MapMethods("/v1/pair", ["OPTIONS"], (HttpContext context) =>
-    Preflight(context, allowAuthorization: false));
+    Preflight(context, "POST, OPTIONS", allowAuthorization: false));
 
 app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
 {
@@ -66,7 +82,7 @@ app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
         return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
     }
 
-    AllowOrigin(context.Response, origin, allowAuthorization: false);
+    AllowOrigin(context, origin, "POST, OPTIONS", allowAuthorization: false);
     if (!pairing.TryPair(request.Code, origin, out var result, out var failure))
     {
         return failure switch
@@ -87,18 +103,22 @@ app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
 });
 
 app.MapMethods("/v1/session", ["OPTIONS"], (HttpContext context) =>
-    Preflight(context, allowAuthorization: true));
+    Preflight(context, "GET, OPTIONS", allowAuthorization: true));
 
 app.MapGet("/v1/session", (HttpContext context) =>
 {
-    if (!TryRequestOrigin(context, out var origin)
-        || !BearerToken.TryParse(context.Request.Headers.Authorization, out var token)
+    if (!TryRequestOrigin(context, out var origin))
+    {
+        return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+    }
+
+    AllowOrigin(context, origin, "GET, OPTIONS", allowAuthorization: true);
+    if (!BearerToken.TryParse(context.Request.Headers.Authorization, out var token)
         || !pairing.TryValidate(token, origin, out var session))
     {
         return Error(401, "invalid_session", "A valid paired session is required.");
     }
 
-    AllowOrigin(context.Response, origin, allowAuthorization: true);
     return Results.Json(new SessionResponse(
         BridgeProtocol.Version,
         pairing.InstanceId,
@@ -116,26 +136,31 @@ app.Lifetime.ApplicationStarted.Register(() =>
 
 await app.RunAsync();
 
-static IResult Preflight(HttpContext context, bool allowAuthorization)
+static IResult Preflight(HttpContext context, string methods, bool allowAuthorization)
 {
     if (!TryRequestOrigin(context, out var origin))
     {
         return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
     }
 
-    AllowOrigin(context.Response, origin, allowAuthorization);
+    AllowOrigin(context, origin, methods, allowAuthorization);
     return Results.NoContent();
 }
 
 static bool TryRequestOrigin(HttpContext context, out string origin) =>
     OriginPolicy.TryNormalize(context.Request.Headers.Origin, out origin);
 
-static void AllowOrigin(HttpResponse response, string origin, bool allowAuthorization)
+static void AllowOrigin(HttpContext context, string origin, string methods, bool allowAuthorization)
 {
+    var response = context.Response;
     response.Headers.AccessControlAllowOrigin = origin;
     response.Headers.Append("Vary", "Origin");
-    response.Headers.AccessControlAllowMethods = allowAuthorization ? "GET, OPTIONS" : "POST, OPTIONS";
+    response.Headers.AccessControlAllowMethods = methods;
     response.Headers.AccessControlAllowHeaders = allowAuthorization ? "Authorization" : "Content-Type";
+    if (string.Equals(context.Request.Headers["Access-Control-Request-Private-Network"], "true", StringComparison.OrdinalIgnoreCase))
+    {
+        response.Headers["Access-Control-Allow-Private-Network"] = "true";
+    }
 }
 
 static IResult Error(int status, string code, string message) =>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><title>Excel bridge browser smoke test</title></head>
+<body data-status="running">Running Excel bridge browser smoke test…
+<script type="module">
+import {ExcelBridgeClient} from '/src/excel.js';
+const code=location.hash.slice(1);history.replaceState(null,'',location.pathname);
+try {
+ if(!/^\d{8}$/.test(code))throw Error('Pass the pairing code in the URL fragment.');
+ const client=new ExcelBridgeClient({storage:null});
+ const health=await client.health();
+ await client.pair(code);
+ const session=await client.validate();
+ if(health.instanceId!==session.instanceId)throw Error('Connector instance changed during the test.');
+ document.body.dataset.status='passed';
+ document.body.textContent=`PASS browser health, pairing and authenticated session for protocol ${health.protocolVersion}`;
+} catch(error) {
+ document.body.dataset.status='failed';
+ document.body.textContent='FAIL '+(error?.message||String(error));
+}
+</script></body></html>

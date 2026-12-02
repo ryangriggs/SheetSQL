@@ -40,7 +40,11 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     const string origin = "http://127.0.0.1:5173";
     using var client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:55443") };
 
-    var health = await client.GetFromJsonAsync<HealthResponse>("/v1/health");
+    using var healthRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/health");
+    healthRequest.Headers.Add("Origin", origin);
+    using var healthResponse = await client.SendAsync(healthRequest);
+    Equal(origin, healthResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+    var health = await healthResponse.Content.ReadFromJsonAsync<HealthResponse>();
     Equal(BridgeProtocol.Version, health?.ProtocolVersion);
     Equal("not-implemented", health?.ExcelStatus);
 
@@ -67,6 +71,7 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     wrongOriginRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
     using var wrongOriginResponse = await client.SendAsync(wrongOriginRequest);
     Equal(HttpStatusCode.Unauthorized, wrongOriginResponse.StatusCode);
+    Equal("https://attacker.example", wrongOriginResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
 
     Console.WriteLine("PASS live health, pairing, session and origin-binding smoke test");
     return 0;

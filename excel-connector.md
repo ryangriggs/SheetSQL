@@ -1,7 +1,7 @@
 # SheetSQL Excel connector — architecture and resumption plan
 
-**Status:** Checkpoint 1 implemented on December 2, 2026; Excel integration not started.  
-**Pause point:** Checkpoint 1 provides the .NET process/protocol skeleton and pairing/session primitives. The next checkpoint is the browser transport spike.  
+**Status:** Checkpoints 1 and 2 implemented on December 2, 2026; Excel integration not started.
+**Pause point:** The process/protocol skeleton and browser transport are complete. The next checkpoint is read-only Excel discovery.
 **Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
 
 ## 1. Goal
@@ -107,7 +107,7 @@ Before committing to plain HTTP, run an actual browser spike from both the local
 Each checkpoint should be committed and pushed separately, following the existing project workflow.
 
 1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, five-minute single-use pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions. No Excel attachment or writes.
-2. **Transport/browser spike:** add a temporary browser connection diagnostic and verify local Vite plus deployed HTTPS behavior in Chrome/Edge. Resolve HTTP versus locally trusted HTTPS before expanding the API.
+2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
 3. **Excel discovery:** dedicated STA dispatcher, ROT enumeration, open workbook/worksheet listing and tests around DTOs/selection. No cell writes.
 4. **Read snapshots:** bulk `Value2`/`Formula2` reads, formula/computed metadata, date system and schema exposure. Integrate Excel as a read-only provider in SheetSQL.
 5. **Previewed writes:** values and formulas, exact-cell changesets, stale validation, bounded apply, no-save guarantee and application undo.
@@ -115,23 +115,21 @@ Each checkpoint should be committed and pushed separately, following the existin
 
 ## 9. Exact resumption checklist
 
-1. Confirm `dotnet build connector/SheetSql.ExcelBridge.sln --configuration Release` and the connector test executable pass.
-2. Commit/push checkpoint 1 before beginning transport work.
-3. Re-read `design.md` and this file; do not re-open the runtime decision.
-4. Begin checkpoint 2 only: test browser access from local Vite and the deployed HTTPS origin, then decide plain loopback HTTP versus installed/trusted HTTPS.
-5. Keep all Excel COM code out of checkpoint 2. Workbook discovery begins only after the transport decision.
+1. Confirm the .NET solution, connector test executable, browser tests and production build pass.
+2. Commit/push checkpoint 2 before beginning Excel discovery.
+3. Re-read `design.md` and this file; do not re-open the runtime or transport decisions without new browser evidence.
+4. Begin checkpoint 3 only: implement a dedicated STA dispatcher plus read-only ROT/workbook/worksheet discovery using opaque IDs.
+5. Do not read cell ranges or expose writes during checkpoint 3.
 6. Never test future writes against a valuable workbook. Create a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill for later acceptance tests.
 
-## 10. Still-open product choices
+## 10. Product choices
 
-These choices were intentionally not guessed before the pause:
+Checkpoint 2 settles the first-release transport choices:
 
-- console window for the first developer build versus a tray UI immediately;
-- re-pair on every connector launch versus DPAPI-protected persistent pairing;
-- plain loopback HTTP versus installed/trusted loopback HTTPS after the browser spike;
-- whether port `55443` is fixed, configurable, or discovered through a small fixed bootstrap endpoint;
-- whether the first release supports only x64 Windows or also publishes `win-x86`;
-- how worksheets with multiple unrelated regions choose their exposed table range; and
-- the minimum supported desktop Excel version and exact `Formula2` fallback behavior.
+- use a console window first; defer a tray UI;
+- create fresh in-memory pairing/session state on every connector launch; do not add DPAPI persistence yet;
+- use plain HTTP on explicit IPv4 loopback, relying on the browser's loopback-network permission for public HTTPS origins;
+- keep port `55443` fixed for the first protocol version; and
+- publish `win-x64` only initially.
 
-Do not start Excel write support until the first five transport/security choices have explicit answers and read-only workbook discovery has been exercised against multiple running Excel processes.
+Still open: how worksheets with multiple unrelated regions choose their exposed table range, and the minimum supported desktop Excel version/exact `Formula2` fallback behavior. Do not start Excel write support until read-only workbook discovery has been exercised against multiple running Excel processes.
