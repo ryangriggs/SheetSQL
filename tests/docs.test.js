@@ -17,13 +17,16 @@ test('documentation contains every published guide and honest planned-feature la
  }
 });
 
-test('JavaScript documentation marks read-only execution available and writes planned',async()=>{
+test('JavaScript documentation marks query and staged-write execution available',async()=>{
  const html=await readFile(resolve(docs,'javascript.html'),'utf8');
- assert.match(html,/Read-only execution available/);
+ assert.match(html,/Queries and staged writes available/);
  assert.match(html,/tables\.inventory\.Main/);
+ assert.match(html,/main\.\$columns/);
  assert.match(html,/resultColumns/);
  assert.match(html,/formulaAt/);
- assert.match(html,/Not available yet/);
+ assert.match(html,/new Formula/);
+ assert.match(html,/new CellValue/);
+ assert.match(html,/one destination table/);
  assert.doesNotMatch(html,/Not available in the current build/);
 });
 
