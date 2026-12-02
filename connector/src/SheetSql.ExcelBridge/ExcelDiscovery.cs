@@ -4,6 +4,11 @@ public interface IExcelDiscoverySource
 {
     IReadOnlyList<DiscoveredWorkbook> Discover();
     DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey);
+    void ApplyChanges(
+        string workbookKey,
+        int worksheetIndex,
+        string expectedWorksheetName,
+        IReadOnlyList<ExcelCellChange> changes);
 }
 
 public sealed record DiscoveredWorkbook(
@@ -58,6 +63,7 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
     private readonly Dictionary<string, string> _workbookIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _worksheetIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _workbookKeysById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, WorksheetLocator> _worksheetLocatorsById = new(StringComparer.Ordinal);
 
     public async Task<ExcelDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken = default)
     {
@@ -87,14 +93,16 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 _workbookKeysById[workbookId] = workbook.WorkbookKey;
             }
             var duplicateWorksheetKeys = DuplicateWorksheetKeys(workbook.Worksheets.Select(worksheet => worksheet.WorksheetKey));
-            var worksheets = workbook.Worksheets.Select((worksheet, index) => new WorksheetChoice(
-                OpaqueId(_worksheetIds, WorksheetIdentityKey(
+            var worksheets = workbook.Worksheets.Select((worksheet, index) =>
+            {
+                var worksheetId = OpaqueId(_worksheetIds, WorksheetIdentityKey(
                     workbook.WorkbookKey,
                     worksheet.WorksheetKey,
                     index,
-                    duplicateWorksheetKeys)),
-                worksheet.Name,
-                worksheet.Visibility)).ToArray();
+                    duplicateWorksheetKeys));
+                RememberWorksheet(worksheetId, workbookId, workbook.WorkbookKey, index + 1, worksheet.Name);
+                return new WorksheetChoice(worksheetId, worksheet.Name, worksheet.Visibility);
+            }).ToArray();
             workbooks.Add(new WorkbookChoice(
                 workbookId,
                 instanceId,
@@ -129,26 +137,119 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         }
 
         var duplicateWorksheetKeys = DuplicateWorksheetKeys(discovered.Worksheets.Select(sheet => sheet.WorksheetKey));
-        var worksheets = discovered.Worksheets.Select((sheet, index) => new WorksheetSnapshot(
-            OpaqueId(_worksheetIds, WorksheetIdentityKey(
+        var worksheets = discovered.Worksheets.Select((sheet, index) =>
+        {
+            var worksheetId = OpaqueId(_worksheetIds, WorksheetIdentityKey(
                 discovered.WorkbookKey,
                 sheet.WorksheetKey,
                 index,
-                duplicateWorksheetKeys)),
-            sheet.Name,
-            sheet.Visibility,
-            sheet.StartRow,
-            sheet.StartColumn,
-            sheet.RowCount,
-            sheet.ColumnCount,
-            sheet.FormulaMode,
-            sheet.Rows)).ToArray();
+                duplicateWorksheetKeys));
+            RememberWorksheet(worksheetId, workbookId, discovered.WorkbookKey, index + 1, sheet.Name);
+            return new WorksheetSnapshot(
+                worksheetId,
+                sheet.Name,
+                sheet.Visibility,
+                sheet.StartRow,
+                sheet.StartColumn,
+                sheet.RowCount,
+                sheet.ColumnCount,
+                sheet.FormulaMode,
+                sheet.Rows);
+        }).ToArray();
         return new WorkbookSnapshot(
             workbookId,
             discovered.Name,
             discovered.IsReadOnly,
             discovered.Date1904 ? "1904" : "1900",
             worksheets);
+    }
+
+    public async Task ApplyChangesAsync(
+        string workbookId,
+        string worksheetId,
+        IReadOnlyList<ExcelCellChange> changes,
+        CancellationToken cancellationToken = default)
+    {
+        if (changes.Count is < 1 or > BridgeProtocol.MaxWriteCells)
+        {
+            throw new ExcelWriteValidationException(
+                $"An Excel write must contain between 1 and {BridgeProtocol.MaxWriteCells} changed cells.");
+        }
+
+        WorksheetLocator locator;
+        lock (_worksheetLocatorsById)
+        {
+            if (!_worksheetLocatorsById.TryGetValue(worksheetId, out locator!)
+                || !string.Equals(locator.WorkbookId, workbookId, StringComparison.Ordinal))
+            {
+                throw new ExcelWorksheetNotFoundException();
+            }
+        }
+
+        var coordinates = new HashSet<(int Row, int Column)>();
+        foreach (var change in changes)
+        {
+            if (change.Row is < 1 or > 1_048_576 || change.Column is < 1 or > 16_384)
+            {
+                throw new ExcelWriteValidationException("An Excel write contains an invalid cell coordinate.");
+            }
+            if (!coordinates.Add((change.Row, change.Column)))
+            {
+                throw new ExcelWriteValidationException("An Excel write contains a duplicate cell coordinate.");
+            }
+            ValidateEnteredCell(change.Expected);
+            ValidateEnteredCell(change.Value);
+        }
+
+        await dispatcher.InvokeAsync(() =>
+        {
+            source.ApplyChanges(
+                locator.WorkbookKey,
+                locator.WorksheetIndex,
+                locator.WorksheetName,
+                changes);
+            return true;
+        })
+            .WaitAsync(BridgeProtocol.ExcelOperationTimeout, cancellationToken);
+    }
+
+    private void RememberWorksheet(
+        string worksheetId,
+        string workbookId,
+        string workbookKey,
+        int worksheetIndex,
+        string worksheetName)
+    {
+        lock (_worksheetLocatorsById)
+        {
+            _worksheetLocatorsById[worksheetId] = new WorksheetLocator(
+                workbookId,
+                workbookKey,
+                worksheetIndex,
+                worksheetName);
+        }
+    }
+
+    private static void ValidateEnteredCell(EnteredCell? cell)
+    {
+        if (cell is null)
+        {
+            return;
+        }
+
+        var populated = (cell.NumberValue.HasValue ? 1 : 0)
+            + (cell.StringValue is not null ? 1 : 0)
+            + (cell.BoolValue.HasValue ? 1 : 0)
+            + (cell.FormulaValue is not null ? 1 : 0);
+        if (populated != 1 || (cell.NumberValue.HasValue && !double.IsFinite(cell.NumberValue.Value)))
+        {
+            throw new ExcelWriteValidationException("An Excel cell value must contain exactly one supported finite value.");
+        }
+        if (cell.FormulaValue is not null
+            && (!cell.FormulaValue.StartsWith('=') || cell.FormulaValue.Length < 2))
+        {
+            throw new ExcelWriteValidationException("An Excel formula must begin with '=' and contain an expression.");
+        }
     }
 
     private static HashSet<string> DuplicateWorksheetKeys(IEnumerable<string> keys) =>
@@ -178,6 +279,12 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         }
     }
 }
+
+internal sealed record WorksheetLocator(
+    string WorkbookId,
+    string WorkbookKey,
+    int WorksheetIndex,
+    string WorksheetName);
 
 public sealed record ExcelDiscoveryResult(string Status, IReadOnlyList<WorkbookChoice> Workbooks);
 
@@ -210,6 +317,38 @@ public sealed class ExcelWorkbookNotFoundException : Exception
 {
     public ExcelWorkbookNotFoundException()
         : base("The selected Excel workbook is no longer available.")
+    {
+    }
+}
+
+public sealed class ExcelWorksheetNotFoundException : Exception
+{
+    public ExcelWorksheetNotFoundException()
+        : base("The selected Excel worksheet is no longer available.")
+    {
+    }
+}
+
+public sealed class ExcelWriteConflictException(int row, int column) : Exception(
+    $"Excel cell {ColumnName(column)}{row} changed after the preview.")
+{
+    private static string ColumnName(int column)
+    {
+        var name = string.Empty;
+        for (var value = column; value > 0; value = (value - 1) / 26)
+        {
+            name = (char)('A' + ((value - 1) % 26)) + name;
+        }
+        return name;
+    }
+}
+
+public sealed class ExcelWriteValidationException(string message) : Exception(message);
+
+public sealed class ExcelReadOnlyException : Exception
+{
+    public ExcelReadOnlyException()
+        : base("The selected Excel workbook is read-only.")
     {
     }
 }

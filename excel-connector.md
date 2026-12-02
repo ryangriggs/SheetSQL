@@ -1,7 +1,7 @@
 # SheetSQL Excel connector — architecture and resumption plan
 
-**Status:** Checkpoints 1 through 4 implemented on December 2, 2026; Excel writes not started.
-**Pause point:** Protocol, browser transport, discovery and read-only query snapshots are complete. The next checkpoint is previewed writes.
+**Status:** Checkpoints 1 through 4 and the first checkpoint 5 increment implemented on December 2, 2026.
+**Pause point:** Protocol, browser transport, discovery, query snapshots and previewed SQL UPDATE writes are complete in code. Live UPDATE/undo acceptance testing is next, followed by additional mutation types.
 **Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
 
 ## 1. Goal
@@ -110,16 +110,16 @@ Each checkpoint should be committed and pushed separately, following the existin
 2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
 3. **Excel discovery — complete:** dedicated serialized STA dispatcher, ROT plus native Excel-window enumeration, opaque/stable instance/workbook/worksheet IDs, authenticated listing, browser selection, DTO/STA tests and a live Windows endpoint smoke test. No cell access or writes.
 4. **Read snapshots — complete:** authenticated opaque-ID snapshot route, bounded bulk `Value2`/`Formula2` reads with `Formula` fallback, formula/computed spill metadata, 1900/1904 date system, physical row/column coordinates, read-only SQL/JavaScript provider integration and live endpoint smoke test. The current combined used-range limit is 250,000 cells per workbook snapshot.
-5. **Previewed writes:** values and formulas, exact-cell changesets, stale validation, bounded apply, no-save guarantee and application undo.
+5. **Previewed writes — SQL UPDATE implemented, expansion pending:** values and formulas, exact-cell changesets, browser refresh plus connector-side stale validation, 10,000-cell/2 MB bounded apply, no-save guarantee and application undo. INSERT, logical DELETE, UPSERT and JavaScript writes remain disabled until added and tested incrementally.
 6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
 
 ## 9. Exact resumption checklist
 
 1. Confirm the .NET solution, connector test executable, browser tests and production build pass.
-2. Commit/push checkpoint 4 before beginning writes.
-3. Re-read `design.md` and this file; do not re-open the runtime or transport decisions without new browser evidence.
-4. Begin checkpoint 5 only: design exact Excel before/after DTOs, re-read validation, bounded value/formula apply and compensating undo without saving.
-5. Preserve the current explicit read-only rejection until the complete preview/validate/apply path is ready.
+2. Restart the connector and reconnect the browser because protocol/source changes are not loaded into an already running process.
+3. Live-test SQL UPDATE preview, commit, stale conflict rejection, formula writes and SheetSQL undo against a disposable workbook; confirm the connector never saves it.
+4. Commit/push the UPDATE increment after acceptance testing.
+5. Add INSERT, logical DELETE, UPSERT and JavaScript writes one increment at a time, retaining exact-cell validation and explicit preview.
 6. Never test writes against a valuable workbook. Use a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill.
 
 ## 10. Product choices

@@ -220,12 +220,82 @@ app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
     }
 });
 
+app.MapMethods("/v1/workbooks/{workbookId}/apply", ["OPTIONS"], (HttpContext context) =>
+    Preflight(context, "POST, OPTIONS", allowAuthorization: true));
+
+app.MapPost("/v1/workbooks/{workbookId}/apply", async (
+    HttpContext context,
+    string workbookId,
+    ApplyCellsRequest request,
+    ExcelDiscoveryService discovery) =>
+{
+    if (!TryRequestOrigin(context, out var origin))
+    {
+        return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+    }
+
+    AllowOrigin(context, origin, "POST, OPTIONS", allowAuthorization: true);
+    if (!BearerToken.TryParse(context.Request.Headers.Authorization, out var token)
+        || !pairing.TryValidate(token, origin, out _))
+    {
+        return Error(401, "invalid_session", "A valid paired session is required.");
+    }
+
+    if (request.WorksheetId is null || request.Changes is null)
+    {
+        return Error(400, "invalid_write", "A worksheet and changed cells are required.");
+    }
+
+    try
+    {
+        await discovery.ApplyChangesAsync(
+            workbookId,
+            request.WorksheetId,
+            request.Changes,
+            context.RequestAborted);
+        return Results.Json(new ApplyCellsResponse(
+            BridgeProtocol.Version,
+            pairing.InstanceId,
+            workbookId,
+            request.WorksheetId,
+            request.Changes.Count));
+    }
+    catch (ExcelWriteValidationException exception)
+    {
+        return Error(400, "invalid_write", exception.Message);
+    }
+    catch (ExcelWorkbookNotFoundException)
+    {
+        return Error(404, "excel_workbook_not_found", "The selected workbook is no longer open. Refresh workbook discovery.");
+    }
+    catch (ExcelWorksheetNotFoundException)
+    {
+        return Error(409, "excel_worksheet_changed", "The selected worksheet moved, was renamed or is no longer available. Refresh and preview again.");
+    }
+    catch (ExcelReadOnlyException)
+    {
+        return Error(409, "excel_read_only", "The selected Excel workbook is read-only. No cells were written.");
+    }
+    catch (ExcelWriteConflictException exception)
+    {
+        return Error(409, "excel_write_conflict", exception.Message + " No cells were written; refresh and preview again.");
+    }
+    catch (TimeoutException)
+    {
+        return Error(503, "excel_busy", "Excel did not respond in time. Finish editing or close modal dialogs, then retry.");
+    }
+    catch (COMException)
+    {
+        return Error(503, "excel_write_uncertain", "Excel could not complete the write. The outcome may be partial; inspect the workbook before retrying.");
+    }
+});
+
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     Console.WriteLine($"SheetSQL Excel Bridge {BridgeProtocol.ConnectorVersion}");
     Console.WriteLine($"Listening on http://127.0.0.1:{BridgeProtocol.Port}");
     Console.WriteLine($"Pairing code: {pairing.PairingCode} (expires {pairing.PairingExpiresAt:O})");
-    Console.WriteLine("Read-only Excel workbook discovery and bounded snapshots are available; writes are disabled.");
+    Console.WriteLine("Excel discovery, bounded snapshots and previewed cell writes are available. Workbooks are never saved automatically.");
 });
 
 await app.RunAsync();
@@ -250,7 +320,7 @@ static void AllowOrigin(HttpContext context, string origin, string methods, bool
     response.Headers.AccessControlAllowOrigin = origin;
     response.Headers.Append("Vary", "Origin");
     response.Headers.AccessControlAllowMethods = methods;
-    response.Headers.AccessControlAllowHeaders = allowAuthorization ? "Authorization" : "Content-Type";
+    response.Headers.AccessControlAllowHeaders = allowAuthorization ? "Authorization, Content-Type" : "Content-Type";
     if (string.Equals(context.Request.Headers["Access-Control-Request-Private-Network"], "true", StringComparison.OrdinalIgnoreCase))
     {
         response.Headers["Access-Control-Allow-Private-Network"] = "true";

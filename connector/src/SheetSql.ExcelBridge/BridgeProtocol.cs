@@ -6,11 +6,12 @@ public static class BridgeProtocol
 {
     public const string Version = "1";
     public const int Port = 55443;
-    public const int MaxRequestBytes = 16 * 1024;
+    public const int MaxRequestBytes = 2 * 1024 * 1024;
     public const int MaxPairingFailures = 10;
     public const int MaxWorkbookChoices = 100;
     public const int MaxWorksheetsPerWorkbook = 500;
     public const int MaxSnapshotCells = 250_000;
+    public const int MaxWriteCells = 10_000;
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
@@ -56,6 +57,29 @@ public sealed record WorkbookSnapshotResponse(
     bool IsReadOnly,
     string DateSystem,
     IReadOnlyList<WorksheetSnapshot> Worksheets);
+
+public sealed record ApplyCellsRequest(
+    string? WorksheetId,
+    IReadOnlyList<ExcelCellChange>? Changes);
+
+public sealed record ExcelCellChange(
+    int Row,
+    int Column,
+    EnteredCell? Expected,
+    EnteredCell? Value);
+
+public sealed record EnteredCell(
+    double? NumberValue = null,
+    string? StringValue = null,
+    bool? BoolValue = null,
+    string? FormulaValue = null);
+
+public sealed record ApplyCellsResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string WorkbookId,
+    string WorksheetId,
+    int CellsWritten);
 
 public sealed record ErrorResponse(string ProtocolVersion, ApiError Error);
 

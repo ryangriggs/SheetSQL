@@ -81,6 +81,25 @@ test('Excel bridge retrieves a selected workbook snapshot with bearer authorizat
  await assert.rejects(()=>client.snapshot('../path'),error=>error.code==='invalid_workbook');
 });
 
+test('Excel bridge submits bounded typed cell changes with bearer authorization',async()=>{
+ let storage=new MemoryStorage(),requests=[],workbookId='a'.repeat(32),worksheetId='b'.repeat(32);
+ let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
+  requests.push({url,options});
+  if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'write-token',expiresAt:future});
+  return response({protocolVersion:'1',instanceId:'one',workbookId,worksheetId,cellsWritten:1});
+ }});
+ await client.pair('12345678');
+ let changes=[{row:2,column:3,expected:{stringValue:'old'},value:{formulaValue:'=A2*2'}}];
+ let result=await client.apply(workbookId,worksheetId,changes),request=requests.at(-1);
+ assert.equal(result.cellsWritten,1);
+ assert.equal(request.url,endpoint+`/v1/workbooks/${workbookId}/apply`);
+ assert.equal(request.options.method,'POST');
+ assert.equal(request.options.headers.Authorization,'Bearer write-token');
+ assert.deepEqual(JSON.parse(request.options.body),{worksheetId,changes});
+ await assert.rejects(()=>client.apply(workbookId,'bad',changes),error=>error.code==='invalid_worksheet');
+ await assert.rejects(()=>client.apply(workbookId,worksheetId,[]),error=>error.code==='invalid_write');
+});
+
 test('Excel bridge exposes structured connector errors and readable reachability errors',async()=>{
  let rejected=new ExcelBridgeClient({storage:new MemoryStorage(),fetchImpl:async()=>response({protocolVersion:'1',error:{code:'pairing_failed',message:'The pairing code is invalid.'}},401)});
  await assert.rejects(()=>rejected.pair('12345678'),error=>error instanceof ExcelBridgeError&&error.code==='pairing_failed'&&error.status===401);

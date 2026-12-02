@@ -100,6 +100,267 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         }
     }
 
+    public void ApplyChanges(
+        string workbookKey,
+        int worksheetIndex,
+        string expectedWorksheetName,
+        IReadOnlyList<ExcelCellChange> changes)
+    {
+        var separator = workbookKey.IndexOf('\n');
+        if (separator <= 0
+            || !long.TryParse(
+                workbookKey.AsSpan(0, separator),
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var windowValue))
+        {
+            throw new ExcelWorkbookNotFoundException();
+        }
+
+        var windowHandle = new IntPtr(windowValue);
+        var desktopHandle = FindWindowEx(windowHandle, IntPtr.Zero, "XLDESK", null);
+        var worksheetHandle = desktopHandle == IntPtr.Zero
+            ? IntPtr.Zero
+            : FindWindowEx(desktopHandle, IntPtr.Zero, "EXCEL7", null);
+        var automationHandle = worksheetHandle == IntPtr.Zero ? windowHandle : worksheetHandle;
+        var interfaceId = IidDispatch;
+        if (AccessibleObjectFromWindow(automationHandle, ObjIdNativeObjectModel, ref interfaceId, out var nativeObject) < 0)
+        {
+            throw new ExcelWorkbookNotFoundException();
+        }
+
+        try
+        {
+            if (!ApplyChangesCandidate(
+                nativeObject,
+                workbookKey,
+                worksheetIndex,
+                expectedWorksheetName,
+                changes))
+            {
+                throw new ExcelWorkbookNotFoundException();
+            }
+        }
+        finally
+        {
+            Release(nativeObject);
+        }
+    }
+
+    private static bool ApplyChangesCandidate(
+        object candidate,
+        string workbookKey,
+        int worksheetIndex,
+        string expectedWorksheetName,
+        IReadOnlyList<ExcelCellChange> changes)
+    {
+        dynamic value = candidate;
+        object? applicationObject = null;
+        object? workbooksObject = null;
+        try
+        {
+            try
+            {
+                workbooksObject = value.Workbooks;
+            }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                applicationObject = value.Application;
+                dynamic application = applicationObject;
+                workbooksObject = application.Workbooks;
+            }
+
+            dynamic workbooks = workbooksObject;
+            var count = Convert.ToInt32(workbooks.Count, System.Globalization.CultureInfo.InvariantCulture);
+            for (var index = 1; index <= count; index++)
+            {
+                object? workbookObject = null;
+                object? workbookApplicationObject = null;
+                try
+                {
+                    workbookObject = workbooks.Item(index);
+                    dynamic workbook = workbookObject;
+                    workbookApplicationObject = workbook.Application;
+                    dynamic workbookApplication = workbookApplicationObject;
+                    var handle = Convert.ToInt64(workbookApplication.Hwnd, System.Globalization.CultureInfo.InvariantCulture);
+                    var fullName = Convert.ToString(workbook.FullName, System.Globalization.CultureInfo.InvariantCulture)
+                        ?? Convert.ToString(workbook.Name, System.Globalization.CultureInfo.InvariantCulture)
+                        ?? "Workbook";
+                    if (handle.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + fullName != workbookKey)
+                    {
+                        continue;
+                    }
+
+                    ApplyWorkbookChanges(
+                        workbookObject,
+                        worksheetIndex,
+                        expectedWorksheetName,
+                        changes);
+                    return true;
+                }
+                finally
+                {
+                    Release(workbookApplicationObject);
+                    Release(workbookObject);
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            Release(workbooksObject);
+            Release(applicationObject);
+        }
+    }
+
+    private static void ApplyWorkbookChanges(
+        object workbookObject,
+        int worksheetIndex,
+        string expectedWorksheetName,
+        IReadOnlyList<ExcelCellChange> changes)
+    {
+        dynamic workbook = workbookObject;
+        if (Convert.ToBoolean(workbook.ReadOnly, System.Globalization.CultureInfo.InvariantCulture))
+        {
+            throw new ExcelReadOnlyException();
+        }
+
+        object? worksheetsObject = null;
+        object? worksheetObject = null;
+        object? cellsObject = null;
+        try
+        {
+            worksheetsObject = workbook.Worksheets;
+            dynamic worksheets = worksheetsObject;
+            var count = Convert.ToInt32(worksheets.Count, System.Globalization.CultureInfo.InvariantCulture);
+            if (worksheetIndex < 1 || worksheetIndex > count)
+            {
+                throw new ExcelWorksheetNotFoundException();
+            }
+
+            worksheetObject = worksheets.Item(worksheetIndex);
+            dynamic worksheet = worksheetObject;
+            var name = Convert.ToString(worksheet.Name, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            if (!string.Equals(name, expectedWorksheetName, StringComparison.Ordinal))
+            {
+                throw new ExcelWorksheetNotFoundException();
+            }
+
+            cellsObject = worksheet.Cells;
+            dynamic cells = cellsObject;
+            foreach (var change in changes)
+            {
+                object? cellObject = null;
+                try
+                {
+                    cellObject = cells.Item(change.Row, change.Column);
+                    if (!Equals(ReadEnteredCell(cellObject), change.Expected))
+                    {
+                        throw new ExcelWriteConflictException(change.Row, change.Column);
+                    }
+                }
+                finally
+                {
+                    Release(cellObject);
+                }
+            }
+
+            foreach (var change in changes)
+            {
+                object? cellObject = null;
+                try
+                {
+                    cellObject = cells.Item(change.Row, change.Column);
+                    WriteEnteredCell(cellObject, change.Value);
+                }
+                finally
+                {
+                    Release(cellObject);
+                }
+            }
+        }
+        finally
+        {
+            Release(cellsObject);
+            Release(worksheetObject);
+            Release(worksheetsObject);
+        }
+    }
+
+    private static EnteredCell? ReadEnteredCell(object cellObject)
+    {
+        dynamic cell = cellObject;
+        object? formula;
+        try
+        {
+            formula = cell.Formula2;
+        }
+        catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        {
+            formula = cell.Formula;
+        }
+        catch (COMException)
+        {
+            formula = cell.Formula;
+        }
+
+        object? rawValue = cell.Value2;
+        var formulaText = FormulaText(formula, rawValue);
+        if (formulaText is not null)
+        {
+            return new EnteredCell(FormulaValue: formulaText);
+        }
+
+        return NormalizeValue(rawValue) switch
+        {
+            null => null,
+            double number => new EnteredCell(NumberValue: number),
+            bool boolean => new EnteredCell(BoolValue: boolean),
+            string text => new EnteredCell(StringValue: text),
+            var other => new EnteredCell(StringValue: Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture))
+        };
+    }
+
+    private static void WriteEnteredCell(object cellObject, EnteredCell? value)
+    {
+        dynamic cell = cellObject;
+        if (value is null)
+        {
+            cell.ClearContents();
+            return;
+        }
+
+        if (value.FormulaValue is not null)
+        {
+            try
+            {
+                cell.Formula2 = value.FormulaValue;
+            }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                cell.Formula = value.FormulaValue;
+            }
+            catch (COMException)
+            {
+                cell.Formula = value.FormulaValue;
+            }
+            return;
+        }
+
+        if (value.StringValue?.StartsWith('=') == true)
+        {
+            // Formula is the only explicit formula path. Prefixing an apostrophe
+            // makes a leading '=' an entered literal without changing cell format.
+            cell.Formula = "'" + value.StringValue;
+            return;
+        }
+
+        cell.Value2 = value.NumberValue
+            ?? (object?)value.StringValue
+            ?? value.BoolValue;
+    }
+
     private static DiscoveredWorkbookSnapshot? ReadSnapshotCandidate(object candidate, string workbookKey)
     {
         dynamic value = candidate;

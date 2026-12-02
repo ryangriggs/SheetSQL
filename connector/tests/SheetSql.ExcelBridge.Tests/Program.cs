@@ -24,7 +24,8 @@ var tests = new (string Name, Action Run)[]
     ("workbook discovery exposes stable opaque identities without paths", TestDiscoveryIdentities),
     ("workbook discovery enforces response limits", TestDiscoveryLimits),
     ("workbook snapshots resolve opaque identities and expose typed cells", TestSnapshots),
-    ("workbook snapshots enforce cell-area limits", TestSnapshotLimits)
+    ("workbook snapshots enforce cell-area limits", TestSnapshotLimits),
+    ("Excel writes resolve opaque worksheet identities and validate cells", TestWrites)
 };
 
 var failures = 0;
@@ -325,6 +326,40 @@ static void TestSnapshotLimits()
     Throws<ExcelSnapshotLimitException>(() => service.ReadSnapshotAsync(choices.Workbooks[0].Id).GetAwaiter().GetResult());
 }
 
+static void TestWrites()
+{
+    using var dispatcher = new StaDispatcher();
+    var discovered = new DiscoveredWorkbook("process-1", "book-1", "Book.xlsx", false, [
+        new DiscoveredWorksheet("", "Data", "visible"),
+        new DiscoveredWorksheet("", "Other", "visible")]);
+    var source = new FakeDiscoverySource([discovered]);
+    var service = new ExcelDiscoveryService(dispatcher, source);
+    var choices = service.DiscoverAsync().GetAwaiter().GetResult();
+    var workbook = choices.Workbooks.Single();
+    var worksheet = workbook.Worksheets[1];
+    var changes = new[]
+    {
+        new ExcelCellChange(2, 3, new EnteredCell(StringValue: "before"), new EnteredCell(NumberValue: 42)),
+        new ExcelCellChange(3, 4, null, new EnteredCell(FormulaValue: "=C3*2"))
+    };
+
+    service.ApplyChangesAsync(workbook.Id, worksheet.Id, changes).GetAwaiter().GetResult();
+    Equal("book-1", source.AppliedWorkbookKey);
+    Equal(2, source.AppliedWorksheetIndex);
+    Equal("Other", source.AppliedWorksheetName);
+    Equal(2, source.AppliedChanges?.Count);
+    Equal(ApartmentState.STA, source.ApartmentState);
+
+    Throws<ExcelWorksheetNotFoundException>(() => service.ApplyChangesAsync(workbook.Id, new string('0', 32), changes).GetAwaiter().GetResult());
+    Throws<ExcelWriteValidationException>(() => service.ApplyChangesAsync(workbook.Id, worksheet.Id, [
+        new ExcelCellChange(2, 3, null, new EnteredCell(StringValue: "one")),
+        new ExcelCellChange(2, 3, null, new EnteredCell(StringValue: "two"))
+    ]).GetAwaiter().GetResult());
+    Throws<ExcelWriteValidationException>(() => service.ApplyChangesAsync(workbook.Id, worksheet.Id, [
+        new ExcelCellChange(2, 3, null, new EnteredCell(FormulaValue: "not-a-formula"))
+    ]).GetAwaiter().GetResult());
+}
+
 static void True(bool value)
 {
     if (!value)
@@ -371,6 +406,10 @@ sealed class FakeDiscoverySource(
     DiscoveredWorkbookSnapshot? snapshot = null) : IExcelDiscoverySource
 {
     public ApartmentState ApartmentState { get; private set; }
+    public string? AppliedWorkbookKey { get; private set; }
+    public int AppliedWorksheetIndex { get; private set; }
+    public string? AppliedWorksheetName { get; private set; }
+    public IReadOnlyList<ExcelCellChange>? AppliedChanges { get; private set; }
 
     public IReadOnlyList<DiscoveredWorkbook> Discover()
     {
@@ -403,5 +442,18 @@ sealed class FakeDiscoverySource(
                 1,
                 "formula2",
                 [])).ToArray());
+    }
+
+    public void ApplyChanges(
+        string workbookKey,
+        int worksheetIndex,
+        string expectedWorksheetName,
+        IReadOnlyList<ExcelCellChange> changes)
+    {
+        ApartmentState = Thread.CurrentThread.GetApartmentState();
+        AppliedWorkbookKey = workbookKey;
+        AppliedWorksheetIndex = worksheetIndex;
+        AppliedWorksheetName = expectedWorksheetName;
+        AppliedChanges = changes;
     }
 }

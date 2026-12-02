@@ -2,9 +2,9 @@
 
 A static, client-side SQL workbench for **live Google Sheets documents**. A spreadsheet is a database, a tab is a table, and a column is a field. Use SQL against multiple spreadsheets in one workspace, and commit changes directly to their original cells. No backend, shared credentials, shared project quota, or workbook export/import workflow.
 
-User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, JavaScript execution, write safety, and the read-only Excel integration.
+User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, JavaScript execution, write safety, and the live Excel integration.
 
-Developer planning for the Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). The current preview includes a self-contained C#/.NET 10 loopback process, secure browser pairing, discovery and bounded read-only snapshots of workbooks already open in desktop Excel. Excel tables can participate in SQL and JavaScript queries alongside Google Sheets; Excel writes remain disabled.
+Developer planning for the Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). The current preview includes a self-contained C#/.NET 10 loopback process, secure browser pairing, discovery and bounded snapshots of workbooks already open in desktop Excel. Excel tables can participate in SQL and JavaScript queries alongside Google Sheets; writable workbooks support previewed SQL UPDATE writes with exact-cell stale validation and application undo. SheetSQL never saves the Excel workbook.
 JavaScript tabs can process fresh snapshots through the `tables` collection, send array output to the result grid, and stage Google Sheet cell assignments, record insertions and logical deletions through the same preview, stale-data check, commit and undo flow as SQL.
 
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.
@@ -60,7 +60,7 @@ Official references:
 ## Basic operation
 
 - Connect multiple spreadsheets, giving each a unique database alias. Up to 10 databases are supported in this version. A database may have multiple tabs.
-- To add desktop Excel, start the .NET connector, choose **Excel bridge**, pair with its console code, select an open workbook and assign an alias. Excel worksheets are fresh read-only query sources and can join Google Sheet tables. Excel mutations are refused in this checkpoint.
+- To add desktop Excel, start the .NET connector, choose **Excel bridge**, pair with its console code, select an open workbook and assign an alias. Excel worksheets are fresh query sources and can join Google Sheet tables. Writable workbooks accept previewed SQL UPDATE statements; INSERT, DELETE, UPSERT and JavaScript writes remain disabled. The connector never saves the workbook.
 - Expand a tab in the explorer. **Use first row as column names** is per tab, enabled initially. When disabled, all grid columns are exposed as A, B, C, …, Z, AA, etc. In header mode, columns through the last populated column are exposed; blank header names are given column letters and duplicate/reserved names are disambiguated. Blank physical rows are not loaded as SQL records.
 - Use the checkboxes next to column names to configure a unique/primary key (including composite keys) for a tab. This is a local configuration, not a new constraint inside Google Sheets.
 - Click column names or double-click a table name to insert quoted identifiers into the editor. Use MySQL backticks around names containing spaces or special characters; use single quotes for string literals and doubled single quotes to escape a quote.
@@ -205,7 +205,7 @@ Expected preview: 2 changed rows, exactly 2 changed cells. Click Cancel; confirm
 - `src/javascript.js`: JavaScript table/assignment API, result validation and disposable Worker orchestration.
 - `src/js-worker.js`: isolated script execution entry point and captured console output.
 - `src/google.js`: GIS OAuth, file Picker, Google Sheets requests.
-- `src/excel.js`: loopback Excel connector transport, pairing, browser-tab session recovery and read-only snapshots.
+- `src/excel.js`: loopback Excel connector transport, pairing, browser-tab session recovery, snapshots and validated writes.
 - `src/main.js`: browser application, database explorer, editor, grid, preview/commit and session undo.
 - `src/styles.css`: compact desktop-oriented interface.
 - `docs/`: static user documentation included in the production build.

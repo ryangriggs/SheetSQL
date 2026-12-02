@@ -44,6 +44,14 @@ export class ExcelBridgeClient {
   try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/snapshot`,{operation:'workbook snapshot',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
+ async apply(workbookId,worksheetId,changes){
+  if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
+  if(!/^[a-f0-9]{32}$/i.test(String(workbookId??'')))throw new ExcelBridgeError('Select an open Excel workbook first.',{code:'invalid_workbook'});
+  if(!/^[a-f0-9]{32}$/i.test(String(worksheetId??'')))throw new ExcelBridgeError('The Excel worksheet identity is invalid. Refresh and preview again.',{code:'invalid_worksheet'});
+  if(!Array.isArray(changes)||!changes.length)throw new ExcelBridgeError('At least one Excel cell change is required.',{code:'invalid_write'});
+  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/apply`,{operation:'Excel write',method:'POST',headers:{Authorization:`Bearer ${this.session.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({worksheetId,changes})});}
+  catch(error){if(error.status===401)this.disconnect();throw error;}
+ }
  async probe(){
   const health=await this.health();
   if(this.session&&health.instanceId!==this.session.instanceId)this.disconnect();
