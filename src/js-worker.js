@@ -1,0 +1,6 @@
+import {executeScript} from './javascript.js';
+const send=globalThis.postMessage.bind(globalThis);const blocked=name=>()=>{throw Error(`${name} is unavailable in JavaScript tabs.`);};
+for(const name of ['fetch','XMLHttpRequest','WebSocket','EventSource','WebTransport','Worker','SharedWorker','BroadcastChannel','importScripts','postMessage','close'])try{Object.defineProperty(globalThis,name,{value:blocked(name),writable:false,configurable:false});}catch{}
+for(const name of ['indexedDB','caches'])try{Object.defineProperty(globalThis,name,{value:undefined,writable:false,configurable:false});}catch{}
+globalThis.onmessage=async event=>{let logs=[];try{let writeLog=(level,args)=>{if(logs.length>=500)return;logs.push({level,text:args.map(logValue).join(' ')});};let scriptConsole=Object.freeze({log:(...args)=>writeLog('log',args),info:(...args)=>writeLog('info',args),warn:(...args)=>writeLog('warn',args),error:(...args)=>writeLog('error',args)});let value={...await executeScript(event.data?.snapshot||[],event.data?.source,scriptConsole),logs};send({ok:true,value});}catch(error){send({ok:false,error:error?.message||String(error)});}};
+function logValue(value){if(typeof value==='string')return value;if(value instanceof Error)return value.stack||value.message;try{return JSON.stringify(value);}catch{return String(value);}}

@@ -1,25 +1,30 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Planned SheetSQL JavaScript tabs"><title>JavaScript tabs (planned) · SheetSQL Live</title><link rel="stylesheet" href="./docs.css"></head><body>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SheetSQL read-only JavaScript tabs"><title>JavaScript tabs · SheetSQL Live</title><link rel="stylesheet" href="./docs.css"></head><body>
 <header><a class="brand" href="../">▤ SheetSQL <span>LIVE DOCS</span></a><nav aria-label="Documentation"><a href="./">Overview</a><a href="./getting-started.html">Getting started</a><a href="./sql.html">SQL</a><a href="./formulas.html">Formulas</a><a href="./javascript.html" aria-current="page">JavaScript</a><a href="./excel.html">Excel</a><a href="./safety.html">Safety</a></nav></header>
-<main><article><span class="status planned">Planned feature</span><h1>JavaScript tabs</h1><div class="notice planned"><strong>Not available in the current build</strong>This page records the intended interface so the implementation and documentation can evolve together. The current <strong>+</strong> button creates SQL tabs only.</div>
-<p class="lead">JavaScript tabs will provide imperative processing over fresh spreadsheet snapshots without exposing OAuth credentials, browser storage or network APIs to user scripts.</p>
-<h2 id="tables">Tables and rows</h2><p>No primary table will be selected. Scripts will choose from the complete collection:</p><pre><code>const main = tables.inventory.Main;
+<main><article><span class="status">Read-only execution available</span><h1>JavaScript tabs</h1><p class="lead">Use imperative JavaScript over fresh spreadsheet snapshots and send array data to the same sortable result grid as SQL.</p>
+<div class="notice warning"><strong>Read-only in this release</strong>Scripts can query tables and formula metadata but cannot stage spreadsheet changes yet. Assigning to a table row throws an error.</div>
+<h2 id="tabs">Create and run a script</h2><p>Click <strong>+ JS</strong>, enter a script, and press <strong>Execute</strong> or <strong>Ctrl+Enter</strong>. JavaScript and SQL tabs retain separate editor text and session results. Every execution refreshes all connected spreadsheets before starting the Worker.</p>
+<h2 id="tables">Tables and rows</h2><p>No primary table is selected. Choose from the complete collection by database alias and sheet name:</p><pre><code>const main = tables.inventory.Main;
 const inspections = tables.fieldwork.Inspections;
 
 main[0][0];               // numeric column access
 main[0]["Full address"];  // named column access
-main[0].$row;             // physical spreadsheet row</code></pre><p>A short form such as <code>tables.Main</code> will be available only when the table name is unambiguous.</p>
+main[0].$row;             // physical spreadsheet row
+main[0].$get("map");      // collision-safe named access</code></pre><p>A short form such as <code>tables.Main</code> is available only when the table name occurs once and does not collide with a database alias. Otherwise use <code>tables["inventory"]["Main"]</code>. Rows are arrays, so iteration, numeric access and ordinary array operations work. Named lookup is case-insensitive. Use <code>$get(name)</code> when a header collides with an array property such as <code>length</code>.</p>
 <h2 id="results">Result grid</h2><pre><code>resultColumns = ["Address", "Inspection count"];
 
 for (const row of tables.inventory.Main) {
     results.push([row.Address, 1]);
-}</code></pre><p>The existing result grid will display <code>results</code> with sorting, resizing, pagination and TSV copy. Console output will appear in a separate script console.</p>
-<h2 id="formulas">Formula metadata</h2><pre><code>const cell = cellAt(row, "Total");
+}</code></pre><p><code>results</code> and <code>resultColumns</code> are provided in every script. Result rows must be rectangular arrays containing strings, finite numbers, booleans, <code>null</code> or <code>undefined</code>; undefined is displayed as NULL. When <code>resultColumns</code> is empty, names such as <code>Column 1</code> are generated. The grid supports sorting, resizing, pagination and TSV copy. <code>console.log</code>, <code>info</code>, <code>warn</code> and <code>error</code> appear above the grid.</p>
+<h2 id="formulas">Formula metadata</h2><pre><code>const row = tables.inventory.Main[0];
+const cell = cellAt(row, "Total");
 
 if (cell.type === "formula") {
-    row.Total = new Formula("=A7*B7-2");
-}</code></pre><p><code>hasFormula</code> and <code>formulaAt</code> will offer shorter access. Replacing a formula with a scalar will require an explicit value wrapper so accidental formula destruction remains blocked.</p>
-<h2 id="writes">Staged writes</h2><p>Assignments will create patches, not direct remote calls. The main application will validate them, show the existing before/after preview, re-read the source, reject stale plans and commit exact cells only after confirmation. Initial scripts may read many sources but modify one destination table per run.</p>
-<h2 id="sandbox">Sandbox</h2><p>Scripts will run in an isolated JavaScript runtime inside a Web Worker, with execution and memory limits. They will not receive DOM, local storage, OAuth, filesystem, Node or network access. The local Excel bridge will never execute script text.</p>
+    console.log(formulaAt(row, "Total"));
+}
+
+hasFormula(row, 1);</code></pre><p><code>cellAt</code> returns the provider-neutral <code>{type, value, formula}</code> metadata for a named or zero-based numeric column. <code>formulaAt</code> returns formula text or <code>null</code>, and <code>hasFormula</code> returns a boolean. Ordinary row access continues to return the calculated value.</p>
+<h2 id="writes">Planned staged writes</h2><div class="notice planned"><strong>Not available yet</strong>Formula constructors and assignments will arrive in a separate checkpoint.</div><p>The planned write API will turn assignments into patches rather than remote calls. The main application will validate them, show the existing preview, re-read the source, reject stale plans and commit exact cells only after confirmation. Initial scripts may read many sources but modify one destination table per run.</p>
+<h2 id="sandbox">Execution boundary and limits</h2><p>Each run uses a disposable Web Worker and receives only a cloned provider-neutral snapshot—not OAuth tokens, Google configuration or application storage. Common network, storage and worker-spawning globals are disabled, dynamic <code>import()</code> is rejected, and a run is terminated after 10 seconds. Source is limited to 100 KB; output is limited to 100,000 rows, 256 columns and 20 MB. Console output retains at most 500 messages.</p><div class="notice warning"><strong>Run scripts you trust</strong>This boundary prevents accidental access and keeps long-running code out of the UI thread, but native browser Workers are not a hardened sandbox for deliberately malicious JavaScript.</div>
 <div class="next-prev"><a href="./formulas.html">← Formulas</a><a href="./excel.html">Excel bridge →</a></div></article>
-<aside><div class="box"><strong>Planned API</strong><ul class="toc"><li><a href="#tables">tables and rows</a></li><li><a href="#results">results</a></li><li><a href="#formulas">formulas</a></li><li><a href="#writes">staged writes</a></li><li><a href="#sandbox">sandbox</a></li></ul></div></aside></main><footer>SheetSQL Live · Planned JavaScript tabs</footer></body></html>
+<aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#tabs">Create a tab</a></li><li><a href="#tables">tables and rows</a></li><li><a href="#results">results</a></li><li><a href="#formulas">formulas</a></li><li><a href="#writes">planned writes</a></li><li><a href="#sandbox">execution limits</a></li></ul></div></aside></main><footer>SheetSQL Live · JavaScript tabs</footer></body></html>

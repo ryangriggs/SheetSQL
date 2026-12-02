@@ -2,7 +2,8 @@
 
 A static, client-side SQL workbench for **live Google Sheets documents**. A spreadsheet is a database, a tab is a table, and a column is a field. Use SQL against multiple spreadsheets in one workspace, and commit changes directly to their original cells. No backend, shared credentials, shared project quota, or workbook export/import workflow.
 
-User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, write safety, and clearly labeled previews of planned JavaScript and Excel features.
+User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, read-only JavaScript execution, write safety, and the clearly labeled planned Excel integration.
+Read-only JavaScript tabs can process fresh snapshots through the `tables` collection and send array output to the result grid. JavaScript writes and the live Excel bridge remain planned.
 
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.
 
@@ -145,6 +146,7 @@ This is a documented **MySQL-oriented subset translated to SQLite**, not a full 
 - `formula_at(column)` returns a physical cell's underlying formula text and `has_formula(column)` returns 1 or 0 in SELECT statements. The argument must be one direct column reference; qualify it with a table alias when joins make the name ambiguous. Constants and computed array/spill results return NULL/0 because they do not own an individual formula.
 - `formula(expression)` writes a formula in INSERT, UPDATE and UPSERT. Raw A1 references are preserved exactly; `{Column name}` placeholders become A1 references on the destination row. `{{` and `}}` emit literal braces, and braces inside double-quoted formula strings are untouched.
 - `cell_value(value)` explicitly converts an existing formula cell to a scalar value or NULL. Ordinary assignments remain protected from accidental formula replacement.
+- JavaScript tabs expose `tables.alias.Sheet`, unambiguous `tables.Sheet` shortcuts, array rows with named column access, `$row`, `$get()`, `cellAt()`, `hasFormula()` and `formulaAt()`. Scripts populate `results` and optional `resultColumns`; this release keeps table snapshots read-only.
 - SHOW DATABASES, SHOW TABLES, DESCRIBE.
 
 Limitations: one statement at a time; no CREATE/ALTER/DROP, stored procedures, CTE-prefixed queries, MySQL multi-table UPDATE/DELETE, UPDATE LEFT JOIN, SQL transactions, RETURNING, or full MySQL type/coercion/collation/date semantics. The preview/commit/cancel workflow is the transaction-like interface. SQLite-supported SELECT syntax may differ from MySQL. SQL types are dynamic: source number cells are numbers, string cells are strings, booleans become 0/1, blank cells become NULL, and date-formatted numeric cells are Sheets serial numbers. Existing literal string IDs such as `001` are preserved. MySQL double-quoted string semantics and backslash escapes are not supported; use standard single-quoted strings. Quote identifiers with backticks. Qualify table references by database alias, especially if tab names repeat. The first version intentionally reserves internal SQLite rowid names.
@@ -197,6 +199,8 @@ Expected preview: 2 changed rows, exactly 2 changed cells. Click Cancel; confirm
 ## Source layout
 
 - `src/core.js`: SQL lexer/translation, snapshot models, SQL execution, change planning, batch request generation and undo conflict checking.
+- `src/javascript.js`: read-only JavaScript table API, result validation and disposable Worker orchestration.
+- `src/js-worker.js`: isolated script execution entry point and captured console output.
 - `src/google.js`: GIS OAuth, file Picker, Google Sheets requests.
 - `src/main.js`: browser application, database explorer, editor, grid, preview/commit and session undo.
 - `src/styles.css`: compact desktop-oriented interface.

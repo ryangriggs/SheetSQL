@@ -29,7 +29,7 @@ Desktop-oriented utilitarian interface, comparable to a lightweight HeidiSQL/php
 
 - Top toolbar: connection status, API settings, Authorize Google, spreadsheet URL, database alias, Connect, undo and links to open original documents.
 - Left database explorer: expandable database aliases, tabs and columns; per-tab header checkbox; local key configuration (including composite keys); insert quoted identifiers into editor.
-- Main editor: SQL syntax highlighting, formatting, execute selected text or current statement, Ctrl+Enter. Resizable layout panels. Multiple query tabs, query history and richer autocomplete are possible later enhancements, not established v0.1.0 features.
+- Main editor: multiple persistent SQL and read-only JavaScript tabs, language-aware syntax highlighting, SQL formatting, execute selected text or current statement, Ctrl+Enter. JavaScript runs over cloned fresh snapshots in a disposable Worker and returns array output to the existing result grid. Resizable layout panels. Query history and richer autocomplete remain possible enhancements.
 - Compact result area: sortable column headers, draggable/resizable column widths, pagination, execution status and affected-row count. SELECT results are local only.
 - Mutation preview: separate from SELECT results, show creation/modification/deletion totals and before/after values, with access to all changes through pagination. Clearly indicate no changes written yet. Commit and Cancel actions.
 - After commit, report rows affected and cells written. Provide undo status and useful errors; do not claim successful writes until confirmed by Google.
@@ -117,6 +117,8 @@ vite.config.js
 README.md
 LICENSE
 src/core.js       SQL lexing/translation, snapshots, execution, changesets, batch planning, undo checks
+src/javascript.js read-only JavaScript data API, result validation and Worker orchestration
+src/js-worker.js  disposable JavaScript execution Worker
 src/google.js     GIS OAuth, Picker and Sheets requests
 src/main.js       UI, database explorer, editor, grids, preview/commit and session undo
 src/styles.css    compact interface styling
@@ -127,7 +129,7 @@ test-results.txt
 
 Stack: vanilla JavaScript ES modules, Vite, CodeMirror, sql.js (SQLite WASM). The current implementation has its own core SQL translation and UI; earlier proposals for Bootstrap, Tabulator, node-sql-parser and sql-formatter are not mandatory dependencies. Check package.json before making changes. MIT license.
 
-Current support: up to 10 database aliases; 200 result rows per page; SELECT, joins, aggregates, ordinary SQLite-compatible subqueries, SELECT-only `formula_at(column)` / `has_formula(column)` inspection, explicit `formula()` / `cell_value()` mutation writes, INSERT VALUES/SELECT, UPDATE, one-source INNER UPDATE JOIN, DELETE, UPSERT with configured key, SHOW DATABASES/TABLES, DESCRIBE, CASE/COALESCE/IFNULL/limited CONCAT/IF. One statement at a time. No full MySQL semantics, multi-target writes, UPDATE LEFT JOIN, DDL, stored procedures, CTE-prefixed statements, SQL BEGIN/COMMIT/ROLLBACK, RETURNING. SQLite case/typing/coercion/date semantics differ from MySQL. Dates are numeric Sheets serials; booleans become 0/1. Use standard single-quoted literals and doubled quotes, not MySQL backslash escaping. SQL runs on browser main thread currently.
+Current support: up to 10 database aliases; 200 result rows per page; multiple SQL and read-only JavaScript tabs; JavaScript `tables`/row/formula-inspection APIs and result arrays; SELECT, joins, aggregates, ordinary SQLite-compatible subqueries, SELECT-only `formula_at(column)` / `has_formula(column)` inspection, explicit `formula()` / `cell_value()` mutation writes, INSERT VALUES/SELECT, UPDATE, one-source INNER UPDATE JOIN, DELETE, UPSERT with configured key, SHOW DATABASES/TABLES, DESCRIBE, CASE/COALESCE/IFNULL/limited CONCAT/IF. One SQL statement at a time. JavaScript writes are not implemented yet. No full MySQL semantics, multi-target writes, UPDATE LEFT JOIN, DDL, stored procedures, CTE-prefixed statements, SQL BEGIN/COMMIT/ROLLBACK, RETURNING. SQLite case/typing/coercion/date semantics differ from MySQL. Dates are numeric Sheets serials; booleans become 0/1. Use standard single-quoted literals and doubled quotes, not MySQL backslash escaping. SQL runs on the browser main thread; JavaScript runs in a disposable Worker.
 
 ## 8. Build and deployment
 

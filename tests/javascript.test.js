@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildScriptApi,executeScript,normalizeScriptResult,scriptSnapshot,validateScriptSource} from '../src/javascript.js';
+
+const snapshot=[{alias:'inventory',title:'Main',names:['Full address','Total','map'],rows:[{id:7,values:['One Main',12,'literal'],cells:[{type:'value',value:'One Main',formula:null},{type:'formula',value:12,formula:'=B7*2'},{type:'value',value:'literal',formula:null}]}]},{alias:'fieldwork',title:'Inspections',names:['Full address'],rows:[{id:3,values:['One Main'],cells:[{type:'value',value:'One Main',formula:null}]}]}];
+
+test('JavaScript tables expose nested and unambiguous short table names',()=>{let {tables}=buildScriptApi(snapshot);assert.equal(tables.inventory.Main,tables.Main);assert.equal(tables.fieldwork.Inspections,tables.Inspections);assert.deepEqual([...tables.Main[0]],['One Main',12,'literal']);assert.equal(tables.Main[0][0],'One Main');assert.equal(tables.Main[0]['Full address'],'One Main');assert.equal(tables.Main[0].$row,7);assert.throws(()=>{tables.Main[0][0]='changed';},/read-only/);});
+
+test('row metadata helpers expose formula ownership and collision-safe column lookup',()=>{let {tables,cellAt,hasFormula,formulaAt}=buildScriptApi(snapshot),row=tables.Main[0];assert.equal(row.map,'literal');assert.equal(row.$get('map'),'literal');assert.deepEqual(cellAt(row,'Total'),{type:'formula',value:12,formula:'=B7*2'});assert.equal(hasFormula(row,1),true);assert.equal(formulaAt(row,'Total'),'=B7*2');assert.equal(formulaAt(row,'Full address'),null);assert.throws(()=>cellAt(row,'Missing'),/Unknown column/);});
+
+test('ambiguous short table names are omitted while qualified access remains',()=>{let duplicate=[...snapshot,{...snapshot[0],alias:'archive'}],{tables}=buildScriptApi(duplicate);assert.equal(tables.Main,undefined);assert.ok(tables.inventory.Main);assert.ok(tables.archive.Main);});
+
+test('JavaScript result validation derives columns and enforces rectangular scalar rows',()=>{assert.deepEqual(normalizeScriptResult([],[[1,'a'],[2,undefined]]),{kind:'SELECT',columns:['Column 1','Column 2'],rows:[[1,'a'],[2,null]]});assert.deepEqual(normalizeScriptResult(['Address'],[['One Main']]),{kind:'SELECT',columns:['Address'],rows:[['One Main']]});assert.throws(()=>normalizeScriptResult([],[[1],[1,2]]),/expected 2/);assert.throws(()=>normalizeScriptResult([],[[{bad:true}]]),/must be a string/);});
+
+test('JavaScript scripts execute against tables and populate result arrays',async()=>{let output=await executeScript(snapshot,`resultColumns=['Address','Formula'];\nfor (const row of tables.Main) results.push([row['Full address'], formulaAt(row,'Total')]);`);assert.deepEqual(output,{kind:'SELECT',columns:['Address','Formula'],rows:[['One Main','=B7*2']]});let asyncOutput=await executeScript(snapshot,`await Promise.resolve(); results.push([hasFormula(tables.Main[0],1)]);`);assert.deepEqual(asyncOutput.rows,[[true]]);});
+
+test('JavaScript source validation blocks empty, oversized and dynamic-import scripts',()=>{assert.equal(validateScriptSource('results.push([1]);'),'results.push([1]);');assert.throws(()=>validateScriptSource('   '),/Enter JavaScript/);assert.throws(()=>validateScriptSource("import('https://example.com')"),/Dynamic import/);assert.throws(()=>validateScriptSource('x'.repeat(100_001)),/100 KB/);});
+
+test('script snapshots contain only the provider-neutral data needed by Workers',()=>{let models=[{alias:'db',title:'Sheet',names:['A'],rows:[{id:2,values:[5],cells:[{type:'value',value:5,formula:null}],raw:[{numberValue:5}]}],gridRows:100,sheetId:9}],copy=scriptSnapshot(models);assert.deepEqual(copy,[{alias:'db',title:'Sheet',names:['A'],rows:[{id:2,values:[5],cells:[{type:'value',value:5,formula:null}]}]}]);assert.equal('raw' in copy[0].rows[0],false);assert.equal('sheetId' in copy[0],false);});

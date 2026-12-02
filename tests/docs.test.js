@@ -11,10 +11,20 @@ const expected=['index.html','getting-started.html','sql.html','formulas.html','
 test('documentation contains every published guide and honest planned-feature labels',async()=>{
  const files=await readdir(docs);
  for(const name of expected)assert.ok(files.includes(name),`missing docs/${name}`);
- for(const name of ['javascript.html','excel.html']){
+ for(const name of ['excel.html']){
   const html=await readFile(resolve(docs,name),'utf8');
   assert.match(html,/Not available in the current build/i,`${name} must identify unavailable features`);
  }
+});
+
+test('JavaScript documentation marks read-only execution available and writes planned',async()=>{
+ const html=await readFile(resolve(docs,'javascript.html'),'utf8');
+ assert.match(html,/Read-only execution available/);
+ assert.match(html,/tables\.inventory\.Main/);
+ assert.match(html,/resultColumns/);
+ assert.match(html,/formulaAt/);
+ assert.match(html,/Not available yet/);
+ assert.doesNotMatch(html,/Not available in the current build/);
 });
 
 test('local documentation links resolve to files or directories',async()=>{
