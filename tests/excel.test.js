@@ -66,6 +66,21 @@ test('Excel bridge retrieves workbook discovery only with the paired bearer sess
  assert.equal(requests.at(-1).options.headers.Authorization,'Bearer workbook-token');
 });
 
+test('Excel bridge retrieves a selected workbook snapshot with bearer authorization',async()=>{
+ let storage=new MemoryStorage(),requests=[],id='a'.repeat(32);
+ let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
+  requests.push({url,options});
+  if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'snapshot-token',expiresAt:future});
+  return response({protocolVersion:'1',instanceId:'one',workbookId:id,name:'Book.xlsx',dateSystem:'1900',worksheets:[]});
+ }});
+ await client.pair('12345678');
+ let snapshot=await client.snapshot(id);
+ assert.equal(snapshot.name,'Book.xlsx');
+ assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot`);
+ assert.equal(requests.at(-1).options.headers.Authorization,'Bearer snapshot-token');
+ await assert.rejects(()=>client.snapshot('../path'),error=>error.code==='invalid_workbook');
+});
+
 test('Excel bridge exposes structured connector errors and readable reachability errors',async()=>{
  let rejected=new ExcelBridgeClient({storage:new MemoryStorage(),fetchImpl:async()=>response({protocolVersion:'1',error:{code:'pairing_failed',message:'The pairing code is invalid.'}},401)});
  await assert.rejects(()=>rejected.pair('12345678'),error=>error instanceof ExcelBridgeError&&error.code==='pairing_failed'&&error.status===401);

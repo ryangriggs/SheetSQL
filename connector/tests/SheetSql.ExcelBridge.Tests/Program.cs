@@ -17,7 +17,9 @@ var tests = new (string Name, Action Run)[]
     ("sessions expire", TestSessionExpiry),
     ("Excel work is serialized on a dedicated STA thread", TestStaDispatcher),
     ("workbook discovery exposes stable opaque identities without paths", TestDiscoveryIdentities),
-    ("workbook discovery enforces response limits", TestDiscoveryLimits)
+    ("workbook discovery enforces response limits", TestDiscoveryLimits),
+    ("workbook snapshots resolve opaque identities and expose typed cells", TestSnapshots),
+    ("workbook snapshots enforce cell-area limits", TestSnapshotLimits)
 };
 
 var failures = 0;
@@ -77,6 +79,22 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     var workbooks = await workbooksResponse.Content.ReadFromJsonAsync<WorkbooksResponse>();
     True(workbooks?.ExcelStatus is "ready" or "not-running");
 
+    var snapshotSummary = "no workbook open";
+    if (workbooks!.Workbooks.Count > 0)
+    {
+        using var snapshotRequest = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/v1/workbooks/{workbooks.Workbooks[0].Id}/snapshot");
+        snapshotRequest.Headers.Add("Origin", origin);
+        snapshotRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
+        using var snapshotResponse = await client.SendAsync(snapshotRequest);
+        Equal(HttpStatusCode.OK, snapshotResponse.StatusCode);
+        var snapshot = await snapshotResponse.Content.ReadFromJsonAsync<WorkbookSnapshotResponse>();
+        Equal(workbooks.Workbooks[0].Id, snapshot?.WorkbookId);
+        True(snapshot?.DateSystem is "1900" or "1904");
+        snapshotSummary = $"{snapshot!.Worksheets.Count} worksheet snapshot(s)";
+    }
+
     using var wrongOriginRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/session");
     wrongOriginRequest.Headers.Add("Origin", "https://attacker.example");
     wrongOriginRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
@@ -84,7 +102,7 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     Equal(HttpStatusCode.Unauthorized, wrongOriginResponse.StatusCode);
     Equal("https://attacker.example", wrongOriginResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
 
-    Console.WriteLine($"PASS live health, pairing, session, origin binding and Excel discovery ({workbooks!.ExcelStatus}; {workbooks.Workbooks.Count} workbook(s))");
+    Console.WriteLine($"PASS live health, pairing, session, origin binding, Excel discovery and snapshot ({workbooks.ExcelStatus}; {workbooks.Workbooks.Count} workbook(s); {snapshotSummary})");
     return 0;
 }
 
@@ -203,6 +221,68 @@ static void TestDiscoveryLimits()
     Throws<ExcelDiscoveryLimitException>(() => service.DiscoverAsync().GetAwaiter().GetResult());
 }
 
+static void TestSnapshots()
+{
+    using var dispatcher = new StaDispatcher();
+    var discovered = new DiscoveredWorkbook("process-1", "book-1", "Book.xlsx", false, [
+        new DiscoveredWorksheet("SheetCode1", "Data", "visible")]);
+    var source = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
+        "book-1",
+        "Book.xlsx",
+        false,
+        true,
+        [new DiscoveredWorksheetSnapshot(
+            "SheetCode1",
+            "Data",
+            "visible",
+            1,
+            1,
+            2,
+            2,
+            "formula2",
+            [
+                new SnapshotRow(1, [new SnapshotCell(1, "value", "Name", null)]),
+                new SnapshotRow(2, [
+                    new SnapshotCell(1, "value", "Alpha", null),
+                    new SnapshotCell(2, "formula", 3d, "=1+2")])
+            ])]));
+    var service = new ExcelDiscoveryService(dispatcher, source);
+    var choices = service.DiscoverAsync().GetAwaiter().GetResult();
+    var result = service.ReadSnapshotAsync(choices.Workbooks.Single().Id).GetAwaiter().GetResult();
+
+    Equal("1904", result.DateSystem);
+    Equal("Book.xlsx", result.Name);
+    Equal(choices.Workbooks[0].Worksheets[0].Id, result.Worksheets[0].Id);
+    Equal("=1+2", result.Worksheets[0].Rows[1].Cells[1].Formula);
+    False(result.WorkbookId == "book-1");
+    Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown").GetAwaiter().GetResult());
+}
+
+static void TestSnapshotLimits()
+{
+    using var dispatcher = new StaDispatcher();
+    var discovered = new DiscoveredWorkbook("process-1", "book-1", "Large.xlsx", false, [
+        new DiscoveredWorksheet("SheetCode1", "Data", "visible")]);
+    var source = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
+        "book-1",
+        "Large.xlsx",
+        false,
+        false,
+        [new DiscoveredWorksheetSnapshot(
+            "SheetCode1",
+            "Data",
+            "visible",
+            1,
+            1,
+            BridgeProtocol.MaxSnapshotCells + 1,
+            1,
+            "formula2",
+            [])]));
+    var service = new ExcelDiscoveryService(dispatcher, source);
+    var choices = service.DiscoverAsync().GetAwaiter().GetResult();
+    Throws<ExcelSnapshotLimitException>(() => service.ReadSnapshotAsync(choices.Workbooks[0].Id).GetAwaiter().GetResult());
+}
+
 static void True(bool value)
 {
     if (!value)
@@ -244,7 +324,9 @@ sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     public void Advance(TimeSpan duration) => _now += duration;
 }
 
-sealed class FakeDiscoverySource(IReadOnlyList<DiscoveredWorkbook> workbooks) : IExcelDiscoverySource
+sealed class FakeDiscoverySource(
+    IReadOnlyList<DiscoveredWorkbook> workbooks,
+    DiscoveredWorkbookSnapshot? snapshot = null) : IExcelDiscoverySource
 {
     public ApartmentState ApartmentState { get; private set; }
 
@@ -252,5 +334,32 @@ sealed class FakeDiscoverySource(IReadOnlyList<DiscoveredWorkbook> workbooks) : 
     {
         ApartmentState = Thread.CurrentThread.GetApartmentState();
         return workbooks;
+    }
+
+    public DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey)
+    {
+        ApartmentState = Thread.CurrentThread.GetApartmentState();
+        if (snapshot is not null && snapshot.WorkbookKey == workbookKey)
+        {
+            return snapshot;
+        }
+
+        var workbook = workbooks.SingleOrDefault(item => item.WorkbookKey == workbookKey)
+            ?? throw new ExcelWorkbookNotFoundException();
+        return new DiscoveredWorkbookSnapshot(
+            workbook.WorkbookKey,
+            workbook.Name,
+            workbook.IsReadOnly,
+            false,
+            workbook.Worksheets.Select(sheet => new DiscoveredWorksheetSnapshot(
+                sheet.WorksheetKey,
+                sheet.Name,
+                sheet.Visibility,
+                1,
+                1,
+                1,
+                1,
+                "formula2",
+                [])).ToArray());
     }
 }

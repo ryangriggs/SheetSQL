@@ -1,7 +1,7 @@
 # SheetSQL Excel connector — architecture and resumption plan
 
-**Status:** Checkpoints 1 through 3 implemented on December 2, 2026; cell access not started.
-**Pause point:** Protocol, browser transport and read-only workbook/worksheet discovery are complete. The next checkpoint is read-only range snapshots.
+**Status:** Checkpoints 1 through 4 implemented on December 2, 2026; Excel writes not started.
+**Pause point:** Protocol, browser transport, discovery and read-only query snapshots are complete. The next checkpoint is previewed writes.
 **Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
 
 ## 1. Goal
@@ -109,18 +109,18 @@ Each checkpoint should be committed and pushed separately, following the existin
 1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, five-minute single-use pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions. No Excel attachment or writes.
 2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
 3. **Excel discovery — complete:** dedicated serialized STA dispatcher, ROT plus native Excel-window enumeration, opaque/stable instance/workbook/worksheet IDs, authenticated listing, browser selection, DTO/STA tests and a live Windows endpoint smoke test. No cell access or writes.
-4. **Read snapshots:** bulk `Value2`/`Formula2` reads, formula/computed metadata, date system and schema exposure. Integrate Excel as a read-only provider in SheetSQL.
+4. **Read snapshots — complete:** authenticated opaque-ID snapshot route, bounded bulk `Value2`/`Formula2` reads with `Formula` fallback, formula/computed spill metadata, 1900/1904 date system, physical row/column coordinates, read-only SQL/JavaScript provider integration and live endpoint smoke test. The current combined used-range limit is 250,000 cells per workbook snapshot.
 5. **Previewed writes:** values and formulas, exact-cell changesets, stale validation, bounded apply, no-save guarantee and application undo.
 6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
 
 ## 9. Exact resumption checklist
 
 1. Confirm the .NET solution, connector test executable, browser tests and production build pass.
-2. Commit/push checkpoint 3 before beginning range reads.
+2. Commit/push checkpoint 4 before beginning writes.
 3. Re-read `design.md` and this file; do not re-open the runtime or transport decisions without new browser evidence.
-4. Begin checkpoint 4 only: resolve a selected opaque workbook/worksheet identity and bulk-read a bounded rectangular snapshot using `Value2` plus `Formula2`/fallback metadata.
-5. Do not expose writes during checkpoint 4.
-6. Never test future writes against a valuable workbook. Create a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill for later acceptance tests.
+4. Begin checkpoint 5 only: design exact Excel before/after DTOs, re-read validation, bounded value/formula apply and compensating undo without saving.
+5. Preserve the current explicit read-only rejection until the complete preview/validate/apply path is ready.
+6. Never test writes against a valuable workbook. Use a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill.
 
 ## 10. Product choices
 
@@ -132,4 +132,4 @@ Checkpoint 2 settles the first-release transport choices:
 - keep port `55443` fixed for the first protocol version; and
 - publish `win-x64` only initially.
 
-Still open: how worksheets with multiple unrelated regions choose their exposed table range, and the minimum supported desktop Excel version/exact `Formula2` fallback behavior. Do not start Excel write support until read-only workbook discovery has been exercised against multiple running Excel processes.
+Checkpoint 4 currently exposes the populated bounding rectangle inside Excel's `UsedRange`; multiple unrelated regions therefore become one sparse table. `Formula2` is preferred and `Formula` is the compatibility fallback. Dynamic spill results are marked computed where `HasSpill`/`SpillParent` are available; legacy array formulas require additional write-time hardening. The exact minimum supported desktop Excel version remains open.

@@ -3,6 +3,7 @@ namespace SheetSql.ExcelBridge;
 public interface IExcelDiscoverySource
 {
     IReadOnlyList<DiscoveredWorkbook> Discover();
+    DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey);
 }
 
 public sealed record DiscoveredWorkbook(
@@ -14,11 +15,49 @@ public sealed record DiscoveredWorkbook(
 
 public sealed record DiscoveredWorksheet(string WorksheetKey, string Name, string Visibility);
 
+public sealed record DiscoveredWorkbookSnapshot(
+    string WorkbookKey,
+    string Name,
+    bool IsReadOnly,
+    bool Date1904,
+    IReadOnlyList<DiscoveredWorksheetSnapshot> Worksheets);
+
+public sealed record DiscoveredWorksheetSnapshot(
+    string WorksheetKey,
+    string Name,
+    string Visibility,
+    int StartRow,
+    int StartColumn,
+    int RowCount,
+    int ColumnCount,
+    string FormulaMode,
+    IReadOnlyList<SnapshotRow> Rows);
+
+public sealed record SnapshotRow(int RowNumber, IReadOnlyList<SnapshotCell> Cells);
+
+public sealed record SnapshotCell(
+    int ColumnNumber,
+    string Type,
+    object? Value,
+    string? Formula);
+
+public sealed record WorksheetSnapshot(
+    string Id,
+    string Name,
+    string Visibility,
+    int StartRow,
+    int StartColumn,
+    int RowCount,
+    int ColumnCount,
+    string FormulaMode,
+    IReadOnlyList<SnapshotRow> Rows);
+
 public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscoverySource source)
 {
     private readonly Dictionary<string, string> _instanceIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _workbookIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _worksheetIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _workbookKeysById = new(StringComparer.Ordinal);
 
     public async Task<ExcelDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken = default)
     {
@@ -43,6 +82,10 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
 
             var instanceId = OpaqueId(_instanceIds, workbook.InstanceKey);
             var workbookId = OpaqueId(_workbookIds, workbook.WorkbookKey);
+            lock (_workbookKeysById)
+            {
+                _workbookKeysById[workbookId] = workbook.WorkbookKey;
+            }
             var worksheets = workbook.Worksheets.Select(worksheet => new WorksheetChoice(
                 OpaqueId(_worksheetIds, workbook.WorkbookKey + "\n" + worksheet.WorksheetKey),
                 worksheet.Name,
@@ -57,6 +100,45 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         }
 
         return new ExcelDiscoveryResult(workbooks.Count == 0 ? "not-running" : "ready", workbooks);
+    }
+
+    public async Task<WorkbookSnapshot> ReadSnapshotAsync(
+        string workbookId,
+        CancellationToken cancellationToken = default)
+    {
+        string workbookKey;
+        lock (_workbookKeysById)
+        {
+            if (!_workbookKeysById.TryGetValue(workbookId, out workbookKey!))
+            {
+                throw new ExcelWorkbookNotFoundException();
+            }
+        }
+
+        var discovered = await dispatcher.InvokeAsync(() => source.ReadSnapshot(workbookKey))
+            .WaitAsync(BridgeProtocol.ExcelOperationTimeout, cancellationToken);
+        var cellArea = discovered.Worksheets.Sum(sheet => (long)sheet.RowCount * sheet.ColumnCount);
+        if (cellArea > BridgeProtocol.MaxSnapshotCells)
+        {
+            throw new ExcelSnapshotLimitException(cellArea);
+        }
+
+        var worksheets = discovered.Worksheets.Select(sheet => new WorksheetSnapshot(
+            OpaqueId(_worksheetIds, discovered.WorkbookKey + "\n" + sheet.WorksheetKey),
+            sheet.Name,
+            sheet.Visibility,
+            sheet.StartRow,
+            sheet.StartColumn,
+            sheet.RowCount,
+            sheet.ColumnCount,
+            sheet.FormulaMode,
+            sheet.Rows)).ToArray();
+        return new WorkbookSnapshot(
+            workbookId,
+            discovered.Name,
+            discovered.IsReadOnly,
+            discovered.Date1904 ? "1904" : "1900",
+            worksheets);
     }
 
     private static string OpaqueId(Dictionary<string, string> identities, string key)
@@ -76,6 +158,13 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
 
 public sealed record ExcelDiscoveryResult(string Status, IReadOnlyList<WorkbookChoice> Workbooks);
 
+public sealed record WorkbookSnapshot(
+    string WorkbookId,
+    string Name,
+    bool IsReadOnly,
+    string DateSystem,
+    IReadOnlyList<WorksheetSnapshot> Worksheets);
+
 public sealed record WorkbookChoice(
     string Id,
     string InstanceId,
@@ -93,3 +182,14 @@ public sealed class ExcelDiscoveryLimitException : Exception
     {
     }
 }
+
+public sealed class ExcelWorkbookNotFoundException : Exception
+{
+    public ExcelWorkbookNotFoundException()
+        : base("The selected Excel workbook is no longer available.")
+    {
+    }
+}
+
+public sealed class ExcelSnapshotLimitException(long cellCount) : Exception(
+    $"The Excel snapshot area contains {cellCount} cells, exceeding the {BridgeProtocol.MaxSnapshotCells} cell safety limit.");

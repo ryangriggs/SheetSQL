@@ -8,12 +8,13 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const docs=resolve(root,'docs');
 const expected=['index.html','getting-started.html','sql.html','formulas.html','javascript.html','excel.html','safety.html'];
 
-test('documentation contains every published guide and honest planned-feature labels',async()=>{
+test('documentation contains every published guide and honest Excel write limitation',async()=>{
  const files=await readdir(docs);
  for(const name of expected)assert.ok(files.includes(name),`missing docs/${name}`);
  for(const name of ['excel.html']){
   const html=await readFile(resolve(docs,name),'utf8');
-  assert.match(html,/Not available in the current build/i,`${name} must identify unavailable features`);
+  assert.match(html,/Excel writes are not available in the current build/i,`${name} must identify unavailable features`);
+  assert.match(html,/Excel queries are available/i,`${name} must identify available read features`);
  }
 });
 

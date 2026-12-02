@@ -10,6 +10,7 @@ public static class BridgeProtocol
     public const int MaxPairingFailures = 10;
     public const int MaxWorkbookChoices = 100;
     public const int MaxWorksheetsPerWorkbook = 500;
+    public const int MaxSnapshotCells = 250_000;
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
@@ -46,6 +47,15 @@ public sealed record WorkbooksResponse(
     string InstanceId,
     string ExcelStatus,
     IReadOnlyList<WorkbookChoice> Workbooks);
+
+public sealed record WorkbookSnapshotResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string WorkbookId,
+    string Name,
+    bool IsReadOnly,
+    string DateSystem,
+    IReadOnlyList<WorksheetSnapshot> Worksheets);
 
 public sealed record ErrorResponse(string ProtocolVersion, ApiError Error);
 

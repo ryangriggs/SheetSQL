@@ -14,7 +14,7 @@ async function loopbackPermissionDenied(){
 }
 
 export class ExcelBridgeClient {
- constructor({endpoint=EXCEL_BRIDGE_URL,fetchImpl=globalThis.fetch?.bind(globalThis),storage=browserSessionStorage(),timeoutMs=4000}={}){
+ constructor({endpoint=EXCEL_BRIDGE_URL,fetchImpl=globalThis.fetch?.bind(globalThis),storage=browserSessionStorage(),timeoutMs=12000}={}){
   if(typeof fetchImpl!=='function')throw Error('A fetch implementation is required.');
   this.endpoint=endpoint.replace(/\/$/,'');this.fetchImpl=fetchImpl;this.storage=storage;this.timeoutMs=timeoutMs;this.session=this.#restore();
  }
@@ -36,6 +36,12 @@ export class ExcelBridgeClient {
  async workbooks(){
   if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
   try{return await this.#request('/v1/workbooks',{operation:'workbook discovery',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
+  catch(error){if(error.status===401)this.disconnect();throw error;}
+ }
+ async snapshot(workbookId){
+  if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
+  if(!/^[a-f0-9]{32}$/i.test(String(workbookId??'')))throw new ExcelBridgeError('Select an open Excel workbook first.',{code:'invalid_workbook'});
+  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/snapshot`,{operation:'workbook snapshot',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
  async probe(){
