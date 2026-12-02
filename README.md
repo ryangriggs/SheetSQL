@@ -2,6 +2,8 @@
 
 A static, client-side SQL workbench for **live Google Sheets documents**. A spreadsheet is a database, a tab is a table, and a column is a field. Use SQL against multiple spreadsheets in one workspace, and commit changes directly to their original cells. No backend, shared credentials, shared project quota, or workbook export/import workflow.
 
+User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, write safety, and clearly labeled previews of planned JavaScript and Excel features.
+
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.
 
 ## Quick start
@@ -24,6 +26,8 @@ npm run preview
 ```
 
 The output is in `dist/`. Host those files on any static HTTPS server. Vite uses a relative base path, so repository-style GitHub Pages URLs work. For the local preview server, add its displayed origin separately to the OAuth client if you plan to use it.
+
+The documentation site is emitted under `dist/docs/` and uses relative links, so it works at the same local, custom-domain and GitHub Pages paths as the application.
 
 ## Create your own Google API credentials
 
@@ -193,6 +197,7 @@ Expected preview: 2 changed rows, exactly 2 changed cells. Click Cancel; confirm
 - `src/google.js`: GIS OAuth, file Picker, Google Sheets requests.
 - `src/main.js`: browser application, database explorer, editor, grid, preview/commit and session undo.
 - `src/styles.css`: compact desktop-oriented interface.
+- `docs/`: static user documentation included in the production build.
 - `tests/core.test.js`: automated tests using mocked spreadsheet snapshots, with SQLite execution.
 
 MIT license, proposed for this starter project. See `LICENSE`.

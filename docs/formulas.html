@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Formula behavior in SheetSQL"><title>Formulas · SheetSQL Live</title><link rel="stylesheet" href="./docs.css"></head><body>
+<header><a class="brand" href="../">▤ SheetSQL <span>LIVE DOCS</span></a><nav aria-label="Documentation"><a href="./">Overview</a><a href="./getting-started.html">Getting started</a><a href="./sql.html">SQL</a><a href="./formulas.html" aria-current="page">Formulas</a><a href="./javascript.html">JavaScript</a><a href="./excel.html">Excel</a><a href="./safety.html">Safety</a></nav></header>
+<main><article><span class="status">Current protection</span><h1>Formula behavior</h1><p class="lead">The current build queries calculated results and protects underlying formulas from accidental replacement.</p>
+<h2 id="current">Available now</h2><p>Google returns both a formula's user-entered expression and its effective calculated value. SheetSQL loads the calculated value into SQLite:</p><pre><code>SELECT Quantity, Price, Total
+FROM inventory.Orders;</code></pre><p>If <code>Total</code> contains <code>=A2*B2</code>, the query returns its calculated number. The expression itself is retained internally for preservation and conflict checking.</p><ul><li>Updating another cell on a formula row leaves the formula untouched.</li><li>Overwriting a formula cell is rejected.</li><li>Deleting a row containing a formula is rejected.</li><li>Detected array/spill results are protected.</li><li>A new string beginning with <code>=</code> is literal text, not a formula.</li><li>Application undo retains typed user-entered values, including formulas it must preserve.</li></ul>
+<div class="notice warning"><strong>Formula recalculation can invalidate a preview</strong>SheetSQL fingerprints calculated values as well as entered values. A volatile formula or unrelated recalculation can cause the pre-commit stale-data check to reject a plan. Re-run the query and review the new preview.</div>
+<h2 id="planned-sql">Planned SQL formula API</h2><div class="notice planned"><strong>Planned—not executable in the current build</strong>The following syntax documents the approved direction and will be marked available only after its implementation and tests ship.</div><pre><code>SELECT
+    Total,
+    formula_at(Total) AS total_expression,
+    has_formula(Total) AS total_is_formula
+FROM inventory.Orders;</code></pre><pre><code>UPDATE inventory.Orders
+SET Total = formula('=A2*B2')
+WHERE id = 10;</code></pre><p>Ordinary access will continue to return the calculated value. Formula access will return the underlying provider-native expression. Explicit formula construction will remain distinguishable from a literal string beginning with <code>=</code>.</p>
+<h2 id="planned-js">Planned JavaScript formula API</h2><div class="notice planned"><strong>Planned—not executable in the current build</strong>This API will arrive with sandboxed JavaScript tabs.</div><pre><code>const row = tables.inventory.Orders[0];
+
+if (hasFormula(row, "Total")) {
+    row.Total = new Formula("=A2*B2");
+} else {
+    row.Total = 79.9375;
+}</code></pre><p>JavaScript's built-in <code>typeof</code> operator cannot be extended to return <code>"formula"</code>. Formula detection therefore uses <code>hasFormula</code> or <code>cellAt(row, column).type</code>.</p>
+<h2 id="providers">Provider differences</h2><p>Google Sheets expressions and Excel expressions overlap but are not identical. Formula text will stay provider-native; SheetSQL will not silently translate function names, structured references or locale-specific syntax. Copying formula text also does not automatically adjust relative references like spreadsheet copy/paste.</p>
+<div class="next-prev"><a href="./sql.html">← SQL guide</a><a href="./safety.html">Write safety →</a></div></article>
+<aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#current">Current behavior</a></li><li><a href="#planned-sql">Planned SQL API</a></li><li><a href="#planned-js">Planned JavaScript API</a></li><li><a href="#providers">Provider differences</a></li></ul></div></aside></main><footer>SheetSQL Live · Formula behavior</footer></body></html>

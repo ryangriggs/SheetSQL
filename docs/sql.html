@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SheetSQL supported SQL language"><title>SQL guide · SheetSQL Live</title><link rel="stylesheet" href="./docs.css"></head><body>
+<header><a class="brand" href="../">▤ SheetSQL <span>LIVE DOCS</span></a><nav aria-label="Documentation"><a href="./">Overview</a><a href="./getting-started.html">Getting started</a><a href="./sql.html" aria-current="page">SQL</a><a href="./formulas.html">Formulas</a><a href="./javascript.html">JavaScript</a><a href="./excel.html">Excel</a><a href="./safety.html">Safety</a></nav></header>
+<main><article><span class="status">Available now</span><h1>SQL language guide</h1><p class="lead">SheetSQL accepts a documented MySQL-oriented subset, translates supported mutations, and executes them with browser SQLite.</p>
+<div class="notice warning"><strong>Not a MySQL server</strong>SQLite comparison, typing, date and function semantics apply unless this guide explicitly says otherwise. Run one statement at a time.</div>
+<h2 id="names">Names and values</h2><p>Address a table as <code>database.table</code>. Qualify it whenever different databases contain tabs with the same name. Backticks quote identifiers; single quotes delimit string values.</p><pre><code>SELECT a.`Full address`, a.`Verification date`
+FROM inventory.`Main addresses` AS a
+WHERE a.Status = 'Open';</code></pre><p>Escape an apostrophe by doubling it: <code>'O''Brien'</code>. MySQL backslash escapes and double-quoted strings are not supported. Blank cells become SQL <code>NULL</code>; an empty string is different.</p>
+<h2 id="select">SELECT and joins</h2><pre><code>SELECT m.id, m.Address, i.Material
+FROM inventory.Main AS m
+LEFT JOIN fieldwork.Inspections AS i
+    ON m.id = i.id
+WHERE m.Status IS NOT NULL
+ORDER BY m.Address
+LIMIT 200;</code></pre><p>Ordinary SQLite-compatible expressions, subqueries, <code>CASE</code>, <code>COALESCE</code>, <code>IFNULL</code>, aggregates and grouping are available. SheetSQL additionally registers two-argument <code>CONCAT</code> and three-argument <code>IF</code>.</p>
+<h3>Find values occurring more than once</h3><pre><code>SELECT i.`Full address`
+FROM inspections AS i
+WHERE i.`Full address` IN (
+    SELECT m.`Full address`
+    FROM main AS m
+    GROUP BY m.`Full address`
+    HAVING COUNT(*) &gt; 1
+);</code></pre>
+<h2 id="case">Case-sensitive comparisons</h2><p>SQLite text equality is case-sensitive by default. Use <code>COLLATE NOCASE</code> when ASCII case-insensitive equality is intended:</p><pre><code>WHERE m.Address = i.Address COLLATE NOCASE</code></pre><p><code>LIKE</code> is commonly ASCII case-insensitive, but <code>%</code> and <code>_</code> inside the compared value are wildcard characters. For equality, <code>COLLATE NOCASE</code> communicates the intent more accurately. Normalize whitespace explicitly only when appropriate:</p><pre><code>ON LOWER(TRIM(m.Address)) = LOWER(TRIM(i.Address))</code></pre>
+<h2 id="dates">Dates and numeric cells</h2><p>Google date cells arrive as numeric serial values. Display a numeric serial as an ISO date:</p><pre><code>SELECT strftime(
+    '%Y-%m-%d',
+    julianday('1899-12-30') + `Verification date`
+) AS verification_date
+FROM main
+WHERE typeof(`Verification date`) IN ('integer', 'real');</code></pre><p>Compare against an ISO date by converting it to the same serial scale:</p><pre><code>WHERE `Verification date` &gt;=
+      julianday('2026-01-01') - julianday('1899-12-30')</code></pre><p>If a column contains text dates rather than real date cells, comparisons follow text rules. Prefer ISO <code>YYYY-MM-DD</code> text when dates must be stored as strings.</p>
+<h2 id="update">UPDATE and UPDATE JOIN</h2><pre><code>UPDATE inventory.Main AS m
+JOIN fieldwork.Inspections AS i
+    ON m.Address = i.Address COLLATE NOCASE
+SET m.`Verification date` = i.`Verification date`
+WHERE m.`Verification date` IS NULL;</code></pre><p>A mutation writes one destination table. An UPDATE JOIN supports one INNER JOIN source. If multiple source rows match a destination row, the operation is rejected instead of choosing an arbitrary source.</p>
+<h2 id="insert">INSERT and UPSERT</h2><pre><code>INSERT INTO inventory.Main (id, Status)
+VALUES (101, 'New');</code></pre><pre><code>INSERT INTO inventory.Main (id, Status)
+SELECT id, 'Imported'
+FROM staging.NewRows;</code></pre><p>Configure a local unique key in the explorer before using MySQL-style UPSERT:</p><pre><code>INSERT INTO inventory.Main (id, Status)
+VALUES (101, 'Reviewed')
+ON DUPLICATE KEY UPDATE Status = VALUES(Status);</code></pre>
+<h2 id="delete">DELETE</h2><pre><code>DELETE FROM inventory.Main
+WHERE id = 101;</code></pre><p>DELETE clears the record's cell contents without shifting the physical row. Formatting, row positions and formula references remain in place. The resulting blank row is excluded from later SQL snapshots.</p>
+<h2 id="schema">Schema commands</h2><pre><code>SHOW DATABASES;
+SHOW TABLES FROM inventory;
+DESCRIBE inventory.Main;</code></pre><p>Execute these separately. Internal SQLite row identifiers (<code>rowid</code>, <code>_rowid_</code> and <code>oid</code>) are reserved.</p>
+<h2 id="limits">Current limitations</h2><ul><li>No CREATE, ALTER, DROP, stored procedures or SQL transaction statements.</li><li>No CTE-prefixed statements, RETURNING, UPDATE LEFT JOIN or multi-target writes.</li><li>One UPDATE JOIN source and one destination table.</li><li>No full MySQL coercion, collation, function or date compatibility.</li><li>Formula results are selectable, but formula text inspection and formula creation are not implemented yet.</li></ul>
+<div class="next-prev"><a href="./getting-started.html">← Getting started</a><a href="./formulas.html">Formula behavior →</a></div></article>
+<aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#names">Names and values</a></li><li><a href="#select">SELECT and joins</a></li><li><a href="#case">Case sensitivity</a></li><li><a href="#dates">Dates</a></li><li><a href="#update">UPDATE</a></li><li><a href="#insert">INSERT / UPSERT</a></li><li><a href="#delete">DELETE</a></li><li><a href="#schema">Schema</a></li><li><a href="#limits">Limitations</a></li></ul></div></aside></main><footer>SheetSQL Live · SQL language guide</footer></body></html>
