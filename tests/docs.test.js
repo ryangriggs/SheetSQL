@@ -39,3 +39,11 @@ test('application and README link to the documentation site',async()=>{
  assert.match(app,/href="\.\/docs\/"/);
  assert.match(readme,/docs\/index\.html/);
 });
+
+test('formula documentation marks SQL inspection as available',async()=>{
+ const formulas=await readFile(resolve(docs,'formulas.html'),'utf8');
+ const sql=await readFile(resolve(docs,'sql.html'),'utf8');
+ assert.match(formulas,/id="sql-inspection"/);
+ assert.match(formulas,/formula_at\(Total\)/);
+ assert.match(sql,/has_formula/);
+});

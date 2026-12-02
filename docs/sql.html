@@ -29,6 +29,12 @@ WHERE i.`Full address` IN (
 FROM main
 WHERE typeof(`Verification date`) IN ('integer', 'real');</code></pre><p>Compare against an ISO date by converting it to the same serial scale:</p><pre><code>WHERE `Verification date` &gt;=
       julianday('2026-01-01') - julianday('1899-12-30')</code></pre><p>If a column contains text dates rather than real date cells, comparisons follow text rules. Prefer ISO <code>YYYY-MM-DD</code> text when dates must be stored as strings.</p>
+<h2 id="formulas">Inspect formulas</h2><p>Ordinary column access returns a formula's calculated value. Use the custom inspection functions in a SELECT to retrieve its expression or test whether the physical cell owns a formula:</p><pre><code>SELECT
+    Total,
+    formula_at(Total) AS total_expression,
+    has_formula(Total) AS total_is_formula
+FROM inventory.Orders;</code></pre><p><code>formula_at</code> returns provider-native formula text such as <code>=A2*B2</code>, or <code>NULL</code> for constants, blanks and computed array/spill results. <code>has_formula</code> returns <code>1</code> or <code>0</code>. Its argument must be one direct physical column, not an expression. Qualify joined columns:</p><pre><code>SELECT formula_at(o.Total)
+FROM inventory.Orders AS o;</code></pre><p>Formula inspection is currently SELECT-only. Explicit formula creation and replacement are planned separately.</p>
 <h2 id="update">UPDATE and UPDATE JOIN</h2><pre><code>UPDATE inventory.Main AS m
 JOIN fieldwork.Inspections AS i
     ON m.Address = i.Address COLLATE NOCASE
@@ -45,6 +51,6 @@ WHERE id = 101;</code></pre><p>DELETE clears the record's cell contents without 
 <h2 id="schema">Schema commands</h2><pre><code>SHOW DATABASES;
 SHOW TABLES FROM inventory;
 DESCRIBE inventory.Main;</code></pre><p>Execute these separately. Internal SQLite row identifiers (<code>rowid</code>, <code>_rowid_</code> and <code>oid</code>) are reserved.</p>
-<h2 id="limits">Current limitations</h2><ul><li>No CREATE, ALTER, DROP, stored procedures or SQL transaction statements.</li><li>No CTE-prefixed statements, RETURNING, UPDATE LEFT JOIN or multi-target writes.</li><li>One UPDATE JOIN source and one destination table.</li><li>No full MySQL coercion, collation, function or date compatibility.</li><li>Formula results are selectable, but formula text inspection and formula creation are not implemented yet.</li></ul>
+<h2 id="limits">Current limitations</h2><ul><li>No CREATE, ALTER, DROP, stored procedures or SQL transaction statements.</li><li>No CTE-prefixed statements, RETURNING, UPDATE LEFT JOIN or multi-target writes.</li><li>One UPDATE JOIN source and one destination table.</li><li>No full MySQL coercion, collation, function or date compatibility.</li><li>Formula text can be inspected in SELECT, but formula creation and replacement are not implemented yet.</li></ul>
 <div class="next-prev"><a href="./getting-started.html">← Getting started</a><a href="./formulas.html">Formula behavior →</a></div></article>
-<aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#names">Names and values</a></li><li><a href="#select">SELECT and joins</a></li><li><a href="#case">Case sensitivity</a></li><li><a href="#dates">Dates</a></li><li><a href="#update">UPDATE</a></li><li><a href="#insert">INSERT / UPSERT</a></li><li><a href="#delete">DELETE</a></li><li><a href="#schema">Schema</a></li><li><a href="#limits">Limitations</a></li></ul></div></aside></main><footer>SheetSQL Live · SQL language guide</footer></body></html>
+<aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#names">Names and values</a></li><li><a href="#select">SELECT and joins</a></li><li><a href="#case">Case sensitivity</a></li><li><a href="#dates">Dates</a></li><li><a href="#formulas">Formulas</a></li><li><a href="#update">UPDATE</a></li><li><a href="#insert">INSERT / UPSERT</a></li><li><a href="#delete">DELETE</a></li><li><a href="#schema">Schema</a></li><li><a href="#limits">Limitations</a></li></ul></div></aside></main><footer>SheetSQL Live · SQL language guide</footer></body></html>
