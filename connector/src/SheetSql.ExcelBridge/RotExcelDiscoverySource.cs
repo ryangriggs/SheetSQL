@@ -104,7 +104,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         string workbookKey,
         int worksheetIndex,
         string expectedWorksheetName,
-        IReadOnlyList<ExcelCellChange> changes)
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards)
     {
         var separator = workbookKey.IndexOf('\n');
         if (separator <= 0
@@ -136,7 +137,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                 workbookKey,
                 worksheetIndex,
                 expectedWorksheetName,
-                changes))
+                changes,
+                guards))
             {
                 throw new ExcelWorkbookNotFoundException();
             }
@@ -152,7 +154,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         string workbookKey,
         int worksheetIndex,
         string expectedWorksheetName,
-        IReadOnlyList<ExcelCellChange> changes)
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards)
     {
         dynamic value = candidate;
         object? applicationObject = null;
@@ -195,7 +198,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                         workbookObject,
                         worksheetIndex,
                         expectedWorksheetName,
-                        changes);
+                        changes,
+                        guards);
                     return true;
                 }
                 finally
@@ -218,7 +222,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         object workbookObject,
         int worksheetIndex,
         string expectedWorksheetName,
-        IReadOnlyList<ExcelCellChange> changes)
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards)
     {
         dynamic workbook = workbookObject;
         if (Convert.ToBoolean(workbook.ReadOnly, System.Globalization.CultureInfo.InvariantCulture))
@@ -249,6 +254,22 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 
             cellsObject = worksheet.Cells;
             dynamic cells = cellsObject;
+            foreach (var guard in guards)
+            {
+                object? cellObject = null;
+                try
+                {
+                    cellObject = cells.Item(guard.Row, guard.Column);
+                    if (!Equals(ReadEnteredCell(cellObject), guard.Expected))
+                    {
+                        throw new ExcelWriteConflictException(guard.Row, guard.Column);
+                    }
+                }
+                finally
+                {
+                    Release(cellObject);
+                }
+            }
             foreach (var change in changes)
             {
                 object? cellObject = null;

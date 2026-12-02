@@ -350,6 +350,10 @@ static void TestWrites()
     Equal(2, source.AppliedChanges?.Count);
     Equal(ApartmentState.STA, source.ApartmentState);
 
+    var guards = new[] { new ExcelCellExpectation(4, 5, null) };
+    service.ApplyChangesAsync(workbook.Id, worksheet.Id, changes, guards).GetAwaiter().GetResult();
+    Equal(1, source.AppliedGuards?.Count);
+
     Throws<ExcelWorksheetNotFoundException>(() => service.ApplyChangesAsync(workbook.Id, new string('0', 32), changes).GetAwaiter().GetResult());
     Throws<ExcelWriteValidationException>(() => service.ApplyChangesAsync(workbook.Id, worksheet.Id, [
         new ExcelCellChange(2, 3, null, new EnteredCell(StringValue: "one")),
@@ -358,6 +362,9 @@ static void TestWrites()
     Throws<ExcelWriteValidationException>(() => service.ApplyChangesAsync(workbook.Id, worksheet.Id, [
         new ExcelCellChange(2, 3, null, new EnteredCell(FormulaValue: "not-a-formula"))
     ]).GetAwaiter().GetResult());
+    Throws<ExcelWriteValidationException>(() => service.ApplyChangesAsync(workbook.Id, worksheet.Id, [
+        new ExcelCellChange(2, 3, null, new EnteredCell(StringValue: "value"))
+    ], [new ExcelCellExpectation(2, 3, null)]).GetAwaiter().GetResult());
 }
 
 static void True(bool value)
@@ -410,6 +417,7 @@ sealed class FakeDiscoverySource(
     public int AppliedWorksheetIndex { get; private set; }
     public string? AppliedWorksheetName { get; private set; }
     public IReadOnlyList<ExcelCellChange>? AppliedChanges { get; private set; }
+    public IReadOnlyList<ExcelCellExpectation>? AppliedGuards { get; private set; }
 
     public IReadOnlyList<DiscoveredWorkbook> Discover()
     {
@@ -448,12 +456,14 @@ sealed class FakeDiscoverySource(
         string workbookKey,
         int worksheetIndex,
         string expectedWorksheetName,
-        IReadOnlyList<ExcelCellChange> changes)
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards)
     {
         ApartmentState = Thread.CurrentThread.GetApartmentState();
         AppliedWorkbookKey = workbookKey;
         AppliedWorksheetIndex = worksheetIndex;
         AppliedWorksheetName = expectedWorksheetName;
         AppliedChanges = changes;
+        AppliedGuards = guards;
     }
 }

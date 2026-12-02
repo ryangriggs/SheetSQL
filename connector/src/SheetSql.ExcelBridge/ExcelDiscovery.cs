@@ -8,7 +8,8 @@ public interface IExcelDiscoverySource
         string workbookKey,
         int worksheetIndex,
         string expectedWorksheetName,
-        IReadOnlyList<ExcelCellChange> changes);
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards);
 }
 
 public sealed record DiscoveredWorkbook(
@@ -168,12 +169,14 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         string workbookId,
         string worksheetId,
         IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation>? guards = null,
         CancellationToken cancellationToken = default)
     {
-        if (changes.Count is < 1 or > BridgeProtocol.MaxWriteCells)
+        guards ??= [];
+        if (changes.Count < 1 || changes.Count + guards.Count > BridgeProtocol.MaxWriteCells)
         {
             throw new ExcelWriteValidationException(
-                $"An Excel write must contain between 1 and {BridgeProtocol.MaxWriteCells} changed cells.");
+                $"An Excel write must contain at least one change and no more than {BridgeProtocol.MaxWriteCells} changed or guarded cells.");
         }
 
         WorksheetLocator locator;
@@ -200,6 +203,18 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             ValidateEnteredCell(change.Expected);
             ValidateEnteredCell(change.Value);
         }
+        foreach (var guard in guards)
+        {
+            if (guard.Row is < 1 or > 1_048_576 || guard.Column is < 1 or > 16_384)
+            {
+                throw new ExcelWriteValidationException("An Excel write contains an invalid guard coordinate.");
+            }
+            if (!coordinates.Add((guard.Row, guard.Column)))
+            {
+                throw new ExcelWriteValidationException("An Excel write contains a duplicate changed or guarded cell coordinate.");
+            }
+            ValidateEnteredCell(guard.Expected);
+        }
 
         await dispatcher.InvokeAsync(() =>
         {
@@ -207,7 +222,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 locator.WorkbookKey,
                 locator.WorksheetIndex,
                 locator.WorksheetName,
-                changes);
+                changes,
+                guards);
             return true;
         })
             .WaitAsync(BridgeProtocol.ExcelOperationTimeout, cancellationToken);

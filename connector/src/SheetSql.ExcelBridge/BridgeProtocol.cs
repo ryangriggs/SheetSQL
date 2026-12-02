@@ -60,7 +60,13 @@ public sealed record WorkbookSnapshotResponse(
 
 public sealed record ApplyCellsRequest(
     string? WorksheetId,
-    IReadOnlyList<ExcelCellChange>? Changes);
+    IReadOnlyList<ExcelCellChange>? Changes,
+    IReadOnlyList<ExcelCellExpectation>? Guards = null);
+
+public sealed record ExcelCellExpectation(
+    int Row,
+    int Column,
+    EnteredCell? Expected);
 
 public sealed record ExcelCellChange(
     int Row,

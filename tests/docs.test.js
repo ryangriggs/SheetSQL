@@ -13,8 +13,8 @@ test('documentation contains every published guide and honest Excel write scope'
  for(const name of expected)assert.ok(files.includes(name),`missing docs/${name}`);
  for(const name of ['excel.html']){
   const html=await readFile(resolve(docs,name),'utf8');
-  assert.match(html,/Excel queries and previewed SQL UPDATE writes are available/i,`${name} must identify available Excel features`);
-  assert.match(html,/INSERT, DELETE, UPSERT and JavaScript writes are still refused/i,`${name} must identify unavailable Excel writes`);
+  assert.match(html,/Excel queries and previewed SQL UPDATE and INSERT writes are available/i,`${name} must identify available Excel features`);
+  assert.match(html,/DELETE, UPSERT and JavaScript writes are still refused/i,`${name} must identify unavailable Excel writes`);
   assert.match(html,/never calls Save, SaveAs or Close/i,`${name} must explain no-save behavior`);
  }
 });

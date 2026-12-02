@@ -252,6 +252,7 @@ app.MapPost("/v1/workbooks/{workbookId}/apply", async (
             workbookId,
             request.WorksheetId,
             request.Changes,
+            request.Guards,
             context.RequestAborted);
         return Results.Json(new ApplyCellsResponse(
             BridgeProtocol.Version,

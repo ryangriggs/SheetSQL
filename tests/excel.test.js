@@ -89,13 +89,13 @@ test('Excel bridge submits bounded typed cell changes with bearer authorization'
   return response({protocolVersion:'1',instanceId:'one',workbookId,worksheetId,cellsWritten:1});
  }});
  await client.pair('12345678');
- let changes=[{row:2,column:3,expected:{stringValue:'old'},value:{formulaValue:'=A2*2'}}];
- let result=await client.apply(workbookId,worksheetId,changes),request=requests.at(-1);
+ let changes=[{row:2,column:3,expected:{stringValue:'old'},value:{formulaValue:'=A2*2'}}],guards=[{row:2,column:4,expected:null}];
+ let result=await client.apply(workbookId,worksheetId,changes,guards),request=requests.at(-1);
  assert.equal(result.cellsWritten,1);
  assert.equal(request.url,endpoint+`/v1/workbooks/${workbookId}/apply`);
  assert.equal(request.options.method,'POST');
  assert.equal(request.options.headers.Authorization,'Bearer write-token');
- assert.deepEqual(JSON.parse(request.options.body),{worksheetId,changes});
+ assert.deepEqual(JSON.parse(request.options.body),{worksheetId,changes,guards});
  await assert.rejects(()=>client.apply(workbookId,'bad',changes),error=>error.code==='invalid_worksheet');
  await assert.rejects(()=>client.apply(workbookId,worksheetId,[]),error=>error.code==='invalid_write');
 });
