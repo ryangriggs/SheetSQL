@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -21,6 +22,9 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PairingService>();
+builder.Services.AddSingleton<StaDispatcher>();
+builder.Services.AddSingleton<IExcelDiscoverySource, RotExcelDiscoverySource>();
+builder.Services.AddSingleton<ExcelDiscoveryService>();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
@@ -69,7 +73,7 @@ app.MapGet("/v1/health", (HttpContext context) =>
         BridgeProtocol.Version,
         BridgeProtocol.ConnectorVersion,
         pairing.InstanceId,
-        "not-implemented"));
+        "discovery-ready"));
 });
 
 app.MapMethods("/v1/pair", ["OPTIONS"], (HttpContext context) =>
@@ -126,12 +130,52 @@ app.MapGet("/v1/session", (HttpContext context) =>
         session.ExpiresAt));
 });
 
+app.MapMethods("/v1/workbooks", ["OPTIONS"], (HttpContext context) =>
+    Preflight(context, "GET, OPTIONS", allowAuthorization: true));
+
+app.MapGet("/v1/workbooks", async (HttpContext context, ExcelDiscoveryService discovery) =>
+{
+    if (!TryRequestOrigin(context, out var origin))
+    {
+        return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+    }
+
+    AllowOrigin(context, origin, "GET, OPTIONS", allowAuthorization: true);
+    if (!BearerToken.TryParse(context.Request.Headers.Authorization, out var token)
+        || !pairing.TryValidate(token, origin, out _))
+    {
+        return Error(401, "invalid_session", "A valid paired session is required.");
+    }
+
+    try
+    {
+        var result = await discovery.DiscoverAsync(context.RequestAborted);
+        return Results.Json(new WorkbooksResponse(
+            BridgeProtocol.Version,
+            pairing.InstanceId,
+            result.Status,
+            result.Workbooks));
+    }
+    catch (TimeoutException)
+    {
+        return Error(503, "excel_busy", "Excel did not respond in time. Finish editing or close modal dialogs, then retry.");
+    }
+    catch (ExcelDiscoveryLimitException)
+    {
+        return Error(413, "excel_discovery_limit", "Too many open workbooks or worksheets were found for this connector version.");
+    }
+    catch (COMException)
+    {
+        return Error(503, "excel_unavailable", "Open desktop Excel and at least one workbook, then retry.");
+    }
+});
+
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     Console.WriteLine($"SheetSQL Excel Bridge {BridgeProtocol.ConnectorVersion}");
     Console.WriteLine($"Listening on http://127.0.0.1:{BridgeProtocol.Port}");
     Console.WriteLine($"Pairing code: {pairing.PairingCode} (expires {pairing.PairingExpiresAt:O})");
-    Console.WriteLine("Excel access is not implemented in this checkpoint.");
+    Console.WriteLine("Read-only Excel workbook discovery is available; cell access is not implemented.");
 });
 
 await app.RunAsync();

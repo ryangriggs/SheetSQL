@@ -33,6 +33,11 @@ export class ExcelBridgeClient {
   try{return await this.#request('/v1/session',{operation:'session',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
+ async workbooks(){
+  if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
+  try{return await this.#request('/v1/workbooks',{operation:'workbook discovery',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
+  catch(error){if(error.status===401)this.disconnect();throw error;}
+ }
  async probe(){
   const health=await this.health();
   if(this.session&&health.instanceId!==this.session.instanceId)this.disconnect();

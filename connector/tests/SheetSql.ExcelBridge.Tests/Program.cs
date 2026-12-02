@@ -14,7 +14,10 @@ var tests = new (string Name, Action Run)[]
     ("bearer authorization is parsed strictly", TestBearerTokens),
     ("pairing creates one origin-bound session", TestPairing),
     ("pairing expires and locks after repeated failures", TestPairingLimits),
-    ("sessions expire", TestSessionExpiry)
+    ("sessions expire", TestSessionExpiry),
+    ("Excel work is serialized on a dedicated STA thread", TestStaDispatcher),
+    ("workbook discovery exposes stable opaque identities without paths", TestDiscoveryIdentities),
+    ("workbook discovery enforces response limits", TestDiscoveryLimits)
 };
 
 var failures = 0;
@@ -46,7 +49,7 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     Equal(origin, healthResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
     var health = await healthResponse.Content.ReadFromJsonAsync<HealthResponse>();
     Equal(BridgeProtocol.Version, health?.ProtocolVersion);
-    Equal("not-implemented", health?.ExcelStatus);
+    Equal("discovery-ready", health?.ExcelStatus);
 
     using var pairRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/pair")
     {
@@ -66,6 +69,14 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     var session = await sessionResponse.Content.ReadFromJsonAsync<SessionResponse>();
     Equal(origin, session?.Origin);
 
+    using var workbooksRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/workbooks");
+    workbooksRequest.Headers.Add("Origin", origin);
+    workbooksRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
+    using var workbooksResponse = await client.SendAsync(workbooksRequest);
+    Equal(HttpStatusCode.OK, workbooksResponse.StatusCode);
+    var workbooks = await workbooksResponse.Content.ReadFromJsonAsync<WorkbooksResponse>();
+    True(workbooks?.ExcelStatus is "ready" or "not-running");
+
     using var wrongOriginRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/session");
     wrongOriginRequest.Headers.Add("Origin", "https://attacker.example");
     wrongOriginRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
@@ -73,7 +84,7 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     Equal(HttpStatusCode.Unauthorized, wrongOriginResponse.StatusCode);
     Equal("https://attacker.example", wrongOriginResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
 
-    Console.WriteLine("PASS live health, pairing, session and origin-binding smoke test");
+    Console.WriteLine($"PASS live health, pairing, session, origin binding and Excel discovery ({workbooks!.ExcelStatus}; {workbooks.Workbooks.Count} workbook(s))");
     return 0;
 }
 
@@ -144,6 +155,52 @@ static void TestSessionExpiry()
     False(service.TryValidate("token", "https://app.example", out _));
 }
 
+static void TestStaDispatcher()
+{
+    using var dispatcher = new StaDispatcher();
+    var callerThread = Environment.CurrentManagedThreadId;
+    var first = dispatcher.InvokeAsync(() => (Environment.CurrentManagedThreadId, Thread.CurrentThread.GetApartmentState())).GetAwaiter().GetResult();
+    var second = dispatcher.InvokeAsync(() => Environment.CurrentManagedThreadId).GetAwaiter().GetResult();
+    False(first.Item1 == callerThread);
+    Equal(ApartmentState.STA, first.Item2);
+    Equal(first.Item1, second);
+}
+
+static void TestDiscoveryIdentities()
+{
+    using var dispatcher = new StaDispatcher();
+    var source = new FakeDiscoverySource([
+        new DiscoveredWorkbook("process-1", @"C:\private\Budget.xlsx", "Budget.xlsx", false, [
+            new DiscoveredWorksheet("SheetCode1", "Summary", "visible"),
+            new DiscoveredWorksheet("SheetCode2", "Hidden data", "hidden")]),
+        new DiscoveredWorkbook("process-2", @"C:\private\Other.xlsx", "Other.xlsx", true, [
+            new DiscoveredWorksheet("SheetCode1", "Sheet1", "visible")])
+    ]);
+    var service = new ExcelDiscoveryService(dispatcher, source);
+    var first = service.DiscoverAsync().GetAwaiter().GetResult();
+    var second = service.DiscoverAsync().GetAwaiter().GetResult();
+
+    Equal("ready", first.Status);
+    Equal(2, first.Workbooks.Count);
+    Equal(first.Workbooks[0].Id, second.Workbooks[0].Id);
+    Equal(first.Workbooks[0].Worksheets[0].Id, second.Workbooks[0].Worksheets[0].Id);
+    False(first.Workbooks[0].Id == first.Workbooks[1].Id);
+    True(first.Workbooks[1].IsReadOnly);
+    Equal("hidden", first.Workbooks[0].Worksheets[1].Visibility);
+    False(System.Text.Json.JsonSerializer.Serialize(first).Contains(@"C:\private", StringComparison.OrdinalIgnoreCase));
+    Equal(ApartmentState.STA, source.ApartmentState);
+}
+
+static void TestDiscoveryLimits()
+{
+    using var dispatcher = new StaDispatcher();
+    var workbooks = Enumerable.Range(1, BridgeProtocol.MaxWorkbookChoices + 1)
+        .Select(index => new DiscoveredWorkbook("process", $"book-{index}", $"Book {index}", false, []))
+        .ToArray();
+    var service = new ExcelDiscoveryService(dispatcher, new FakeDiscoverySource(workbooks));
+    Throws<ExcelDiscoveryLimitException>(() => service.DiscoverAsync().GetAwaiter().GetResult());
+}
+
 static void True(bool value)
 {
     if (!value)
@@ -162,6 +219,20 @@ static void Equal<T>(T expected, T actual)
     }
 }
 
+static void Throws<T>(Action action) where T : Exception
+{
+    try
+    {
+        action();
+    }
+    catch (T)
+    {
+        return;
+    }
+
+    throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
 sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
 {
     private DateTimeOffset _now = now;
@@ -169,4 +240,15 @@ sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     public override DateTimeOffset GetUtcNow() => _now;
 
     public void Advance(TimeSpan duration) => _now += duration;
+}
+
+sealed class FakeDiscoverySource(IReadOnlyList<DiscoveredWorkbook> workbooks) : IExcelDiscoverySource
+{
+    public ApartmentState ApartmentState { get; private set; }
+
+    public IReadOnlyList<DiscoveredWorkbook> Discover()
+    {
+        ApartmentState = Thread.CurrentThread.GetApartmentState();
+        return workbooks;
+    }
 }

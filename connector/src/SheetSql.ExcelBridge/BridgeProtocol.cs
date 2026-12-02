@@ -8,8 +8,11 @@ public static class BridgeProtocol
     public const int Port = 55443;
     public const int MaxRequestBytes = 16 * 1024;
     public const int MaxPairingFailures = 10;
+    public const int MaxWorkbookChoices = 100;
+    public const int MaxWorksheetsPerWorkbook = 500;
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
+    public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
 
     public static string ConnectorVersion =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -37,6 +40,12 @@ public sealed record SessionResponse(
     string InstanceId,
     string Origin,
     DateTimeOffset ExpiresAt);
+
+public sealed record WorkbooksResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string ExcelStatus,
+    IReadOnlyList<WorkbookChoice> Workbooks);
 
 public sealed record ErrorResponse(string ProtocolVersion, ApiError Error);
 

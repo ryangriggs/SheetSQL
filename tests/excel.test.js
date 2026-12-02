@@ -51,6 +51,21 @@ test('Excel bridge probe forgets a session when the connector instance changes',
  assert.equal(calls,1);
 });
 
+test('Excel bridge retrieves workbook discovery only with the paired bearer session',async()=>{
+ let storage=new MemoryStorage(),requests=[];
+ let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
+  requests.push({url,options});
+  if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'workbook-token',expiresAt:future});
+  return response({protocolVersion:'1',instanceId:'one',excelStatus:'ready',workbooks:[{id:'opaque',name:'Book1',worksheets:[]}]});
+ }});
+ await assert.rejects(()=>client.workbooks(),error=>error.code==='not_paired');
+ await client.pair('12345678');
+ let discovery=await client.workbooks();
+ assert.equal(discovery.workbooks[0].id,'opaque');
+ assert.equal(requests.at(-1).url,endpoint+'/v1/workbooks');
+ assert.equal(requests.at(-1).options.headers.Authorization,'Bearer workbook-token');
+});
+
 test('Excel bridge exposes structured connector errors and readable reachability errors',async()=>{
  let rejected=new ExcelBridgeClient({storage:new MemoryStorage(),fetchImpl:async()=>response({protocolVersion:'1',error:{code:'pairing_failed',message:'The pairing code is invalid.'}},401)});
  await assert.rejects(()=>rejected.pair('12345678'),error=>error instanceof ExcelBridgeError&&error.code==='pairing_failed'&&error.status===401);

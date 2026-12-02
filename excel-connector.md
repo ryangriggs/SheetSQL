@@ -1,7 +1,7 @@
 # SheetSQL Excel connector — architecture and resumption plan
 
-**Status:** Checkpoints 1 and 2 implemented on December 2, 2026; Excel integration not started.
-**Pause point:** The process/protocol skeleton and browser transport are complete. The next checkpoint is read-only Excel discovery.
+**Status:** Checkpoints 1 through 3 implemented on December 2, 2026; cell access not started.
+**Pause point:** Protocol, browser transport and read-only workbook/worksheet discovery are complete. The next checkpoint is read-only range snapshots.
 **Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
 
 ## 1. Goal
@@ -35,7 +35,7 @@ Install Visual Studio 2026 Community with:
 
 Desktop Microsoft Excel must be installed for live integration tests. VSTO, Office add-in templates, IIS, SQL Server and C++ build tools are not required for the planned connector.
 
-Before checkpoint 1, the `dotnet` host existed but no SDK was installed. Visual Studio installation subsequently provided SDK 11.0.100 plus .NET 10.0.15 runtime and targeting packs. The solution successfully builds as `net10.0` with C# 14 using those packs. A .NET 10 SDK remains the preferred CI/release toolchain; a newer SDK does not change the connector's target runtime. Verify an environment with:
+Before checkpoint 1, the `dotnet` host existed but no SDK was installed. Visual Studio installation subsequently provided SDK 11.0.100 plus .NET 10.0.15 runtime and targeting packs. The solution successfully builds as `net10.0-windows` with C# 14 using those packs. A .NET 10 SDK remains the preferred CI/release toolchain; a newer SDK does not change the connector's target runtime. Verify an environment with:
 
 ```powershell
 dotnet --version
@@ -108,7 +108,7 @@ Each checkpoint should be committed and pushed separately, following the existin
 
 1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, five-minute single-use pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions. No Excel attachment or writes.
 2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
-3. **Excel discovery:** dedicated STA dispatcher, ROT enumeration, open workbook/worksheet listing and tests around DTOs/selection. No cell writes.
+3. **Excel discovery — complete:** dedicated serialized STA dispatcher, ROT plus native Excel-window enumeration, opaque/stable instance/workbook/worksheet IDs, authenticated listing, browser selection, DTO/STA tests and a live Windows endpoint smoke test. No cell access or writes.
 4. **Read snapshots:** bulk `Value2`/`Formula2` reads, formula/computed metadata, date system and schema exposure. Integrate Excel as a read-only provider in SheetSQL.
 5. **Previewed writes:** values and formulas, exact-cell changesets, stale validation, bounded apply, no-save guarantee and application undo.
 6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
@@ -116,10 +116,10 @@ Each checkpoint should be committed and pushed separately, following the existin
 ## 9. Exact resumption checklist
 
 1. Confirm the .NET solution, connector test executable, browser tests and production build pass.
-2. Commit/push checkpoint 2 before beginning Excel discovery.
+2. Commit/push checkpoint 3 before beginning range reads.
 3. Re-read `design.md` and this file; do not re-open the runtime or transport decisions without new browser evidence.
-4. Begin checkpoint 3 only: implement a dedicated STA dispatcher plus read-only ROT/workbook/worksheet discovery using opaque IDs.
-5. Do not read cell ranges or expose writes during checkpoint 3.
+4. Begin checkpoint 4 only: resolve a selected opaque workbook/worksheet identity and bulk-read a bounded rectangular snapshot using `Value2` plus `Formula2`/fallback metadata.
+5. Do not expose writes during checkpoint 4.
 6. Never test future writes against a valuable workbook. Create a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill for later acceptance tests.
 
 ## 10. Product choices

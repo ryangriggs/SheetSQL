@@ -4,7 +4,7 @@ A static, client-side SQL workbench for **live Google Sheets documents**. A spre
 
 User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, JavaScript execution, write safety, and the clearly labeled planned Excel integration.
 
-Developer planning for the future Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). The current preview includes a self-contained C#/.NET 10 loopback process and an **Excel bridge** browser diagnostic with secure pairing, but no Excel workbook discovery or data access yet.
+Developer planning for the Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). The current preview includes a self-contained C#/.NET 10 loopback process, secure browser pairing, and read-only discovery/selection of workbooks already open in desktop Excel. Excel cells are not queryable and cannot be modified yet.
 JavaScript tabs can process fresh snapshots through the `tables` collection, send array output to the result grid, and stage cell assignments, record insertions and logical deletions through the same preview, stale-data check, commit and undo flow as SQL. The live Excel bridge remains planned.
 
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.

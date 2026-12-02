@@ -26,5 +26,5 @@ jobs:
           dotnet-version: "10.0.x"
       - name: Build
         run: dotnet build connector/SheetSql.ExcelBridge.sln --configuration Release
-      - name: Test security and session primitives
+      - name: Test security, sessions and discovery
         run: dotnet run --project connector/tests/SheetSql.ExcelBridge.Tests --configuration Release --no-build
