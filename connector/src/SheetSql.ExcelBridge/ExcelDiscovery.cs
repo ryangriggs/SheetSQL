@@ -86,8 +86,13 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             {
                 _workbookKeysById[workbookId] = workbook.WorkbookKey;
             }
-            var worksheets = workbook.Worksheets.Select(worksheet => new WorksheetChoice(
-                OpaqueId(_worksheetIds, workbook.WorkbookKey + "\n" + worksheet.WorksheetKey),
+            var duplicateWorksheetKeys = DuplicateWorksheetKeys(workbook.Worksheets.Select(worksheet => worksheet.WorksheetKey));
+            var worksheets = workbook.Worksheets.Select((worksheet, index) => new WorksheetChoice(
+                OpaqueId(_worksheetIds, WorksheetIdentityKey(
+                    workbook.WorkbookKey,
+                    worksheet.WorksheetKey,
+                    index,
+                    duplicateWorksheetKeys)),
                 worksheet.Name,
                 worksheet.Visibility)).ToArray();
             workbooks.Add(new WorkbookChoice(
@@ -123,8 +128,13 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             throw new ExcelSnapshotLimitException(cellArea);
         }
 
-        var worksheets = discovered.Worksheets.Select(sheet => new WorksheetSnapshot(
-            OpaqueId(_worksheetIds, discovered.WorkbookKey + "\n" + sheet.WorksheetKey),
+        var duplicateWorksheetKeys = DuplicateWorksheetKeys(discovered.Worksheets.Select(sheet => sheet.WorksheetKey));
+        var worksheets = discovered.Worksheets.Select((sheet, index) => new WorksheetSnapshot(
+            OpaqueId(_worksheetIds, WorksheetIdentityKey(
+                discovered.WorkbookKey,
+                sheet.WorksheetKey,
+                index,
+                duplicateWorksheetKeys)),
             sheet.Name,
             sheet.Visibility,
             sheet.StartRow,
@@ -140,6 +150,19 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             discovered.Date1904 ? "1904" : "1900",
             worksheets);
     }
+
+    private static HashSet<string> DuplicateWorksheetKeys(IEnumerable<string> keys) =>
+        keys.GroupBy(key => key, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static string WorksheetIdentityKey(
+        string workbookKey,
+        string worksheetKey,
+        int index,
+        HashSet<string> duplicateKeys) =>
+        workbookKey + "\n" + worksheetKey + (duplicateKeys.Contains(worksheetKey) ? "\nindex:" + index : string.Empty);
 
     private static string OpaqueId(Dictionary<string, string> identities, string key)
     {

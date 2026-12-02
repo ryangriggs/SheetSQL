@@ -8,6 +8,11 @@ if (args is ["--live", var pairingCode])
     return await RunLiveProtocolSmoke(pairingCode);
 }
 
+if (args is ["--inspect"])
+{
+    return await InspectLiveExcelSchema();
+}
+
 var tests = new (string Name, Action Run)[]
 {
     ("origins are normalized and unsafe forms rejected", TestOrigins),
@@ -39,6 +44,28 @@ foreach (var test in tests)
 
 Console.WriteLine($"{tests.Length - failures}/{tests.Length} connector tests passed.");
 return failures == 0 ? 0 : 1;
+
+static async Task<int> InspectLiveExcelSchema()
+{
+    using var dispatcher = new StaDispatcher();
+    var service = new ExcelDiscoveryService(dispatcher, new RotExcelDiscoverySource());
+    var discovery = await service.DiscoverAsync();
+    Console.WriteLine($"Found {discovery.Workbooks.Count} workbook(s).");
+    foreach (var workbook in discovery.Workbooks)
+    {
+        var snapshot = await service.ReadSnapshotAsync(workbook.Id);
+        Console.WriteLine($"Workbook {snapshot.Name}: {snapshot.Worksheets.Count} worksheet(s), date system {snapshot.DateSystem}.");
+        foreach (var sheet in snapshot.Worksheets)
+        {
+            var populatedCells = sheet.Rows.Sum(row => row.Cells.Count);
+            var formulas = sheet.Rows.Sum(row => row.Cells.Count(cell => cell.Type == "formula"));
+            var computed = sheet.Rows.Sum(row => row.Cells.Count(cell => cell.Type == "computed"));
+            Console.WriteLine($"  {sheet.Name}: start R{sheet.StartRow}C{sheet.StartColumn}, {sheet.RowCount}x{sheet.ColumnCount}, {sheet.Rows.Count} populated row(s), {populatedCells} populated cell(s), {formulas} formula(s), {computed} computed cell(s), {sheet.FormulaMode}.");
+        }
+    }
+
+    return 0;
+}
 
 static async Task<int> RunLiveProtocolSmoke(string pairingCode)
 {
@@ -191,8 +218,8 @@ static void TestDiscoveryIdentities()
     using var dispatcher = new StaDispatcher();
     var source = new FakeDiscoverySource([
         new DiscoveredWorkbook("process-1", @"C:\private\Budget.xlsx", "Budget.xlsx", false, [
-            new DiscoveredWorksheet("SheetCode1", "Summary", "visible"),
-            new DiscoveredWorksheet("SheetCode2", "Hidden data", "hidden")]),
+            new DiscoveredWorksheet("", "Summary", "visible"),
+            new DiscoveredWorksheet("", "Hidden data", "hidden")]),
         new DiscoveredWorkbook("process-2", @"C:\private\Other.xlsx", "Other.xlsx", true, [
             new DiscoveredWorksheet("SheetCode1", "Sheet1", "visible")])
     ]);
@@ -204,6 +231,8 @@ static void TestDiscoveryIdentities()
     Equal(2, first.Workbooks.Count);
     Equal(first.Workbooks[0].Id, second.Workbooks[0].Id);
     Equal(first.Workbooks[0].Worksheets[0].Id, second.Workbooks[0].Worksheets[0].Id);
+    Equal(first.Workbooks[0].Worksheets[1].Id, second.Workbooks[0].Worksheets[1].Id);
+    False(first.Workbooks[0].Worksheets[0].Id == first.Workbooks[0].Worksheets[1].Id);
     False(first.Workbooks[0].Id == first.Workbooks[1].Id);
     True(first.Workbooks[1].IsReadOnly);
     Equal("hidden", first.Workbooks[0].Worksheets[1].Visibility);
@@ -225,14 +254,15 @@ static void TestSnapshots()
 {
     using var dispatcher = new StaDispatcher();
     var discovered = new DiscoveredWorkbook("process-1", "book-1", "Book.xlsx", false, [
-        new DiscoveredWorksheet("SheetCode1", "Data", "visible")]);
+        new DiscoveredWorksheet("", "Data", "visible"),
+        new DiscoveredWorksheet("", "Other", "visible")]);
     var source = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
         "book-1",
         "Book.xlsx",
         false,
         true,
         [new DiscoveredWorksheetSnapshot(
-            "SheetCode1",
+            "",
             "Data",
             "visible",
             1,
@@ -245,7 +275,17 @@ static void TestSnapshots()
                 new SnapshotRow(2, [
                     new SnapshotCell(1, "value", "Alpha", null),
                     new SnapshotCell(2, "formula", 3d, "=1+2")])
-            ])]));
+            ]),
+        new DiscoveredWorksheetSnapshot(
+            "",
+            "Other",
+            "visible",
+            1,
+            1,
+            0,
+            0,
+            "formula2",
+            [])]));
     var service = new ExcelDiscoveryService(dispatcher, source);
     var choices = service.DiscoverAsync().GetAwaiter().GetResult();
     var result = service.ReadSnapshotAsync(choices.Workbooks.Single().Id).GetAwaiter().GetResult();
@@ -253,6 +293,8 @@ static void TestSnapshots()
     Equal("1904", result.DateSystem);
     Equal("Book.xlsx", result.Name);
     Equal(choices.Workbooks[0].Worksheets[0].Id, result.Worksheets[0].Id);
+    Equal(choices.Workbooks[0].Worksheets[1].Id, result.Worksheets[1].Id);
+    False(result.Worksheets[0].Id == result.Worksheets[1].Id);
     Equal("=1+2", result.Worksheets[0].Rows[1].Cells[1].Formula);
     False(result.WorkbookId == "book-1");
     Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown").GetAwaiter().GetResult());
