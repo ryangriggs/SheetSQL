@@ -1,6 +1,6 @@
 # SheetSQL Live — design and development handoff
 
-**Baseline:** v0.1.0 developer preview, November 30, 2026.  
+**Baseline:** v0.1.0 developer preview, updated December 1, 2026.
 **Purpose of this file:** Place in the repository root beside `README.md` and `package.json`. Use it to resume development with a new ChatGPT/Codex session. The existing source is the implementation baseline; this document captures the agreed product requirements, rationale, limitations and next steps. Do not replace working source with a new scaffold unnecessarily.
 
 ## 1. Product objective
@@ -165,6 +165,14 @@ First priority: get a real dependency install/build and test run; inspect GitHub
 ## 10. Future work and scope discipline
 
 After live integration succeeds, prioritize referenced-table-only fetches, efficient sparse change batching, stronger tests for type fidelity/formula dependencies, worker-based SQL execution, cancellation, more SQL compatibility, local query history, persistent undo design if justified, and clearer schema/row addressing. Physical row deletion and structural DDL need explicit recovery/concurrency design. Optional export formats are secondary; do not let generic analytics/import/export distract from live Google Sheets reconciliation. Do not require users to use public sharing or grant broader OAuth scopes to work around bugs.
+
+### Excel connector decision and pause point
+
+The next major feature is a live bridge to workbooks already open in desktop Excel. The language decision is final: use **C# on .NET 10 LTS**, not Node.js/winax. The primary supported client platforms will be Windows 11 and Microsoft-supported Windows 10 Enterprise/LTSC editions. Windows 7 and 8.1 are out of scope; do not weaken the main connector or select an unsupported runtime to accommodate them. Publish a self-contained `win-x64` executable so end users do not need a separate .NET runtime.
+
+Connector checkpoint 1 is implemented under `connector/`: a `net10.0` loopback-only Kestrel process with a versioned health endpoint, five-minute one-time pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests and Windows CI. It deliberately contains no Excel attachment or workbook access. The installed SDK is 11.0.100 with .NET 10.0.15 runtime/targeting packs; the solution targets .NET 10 and C# 14 successfully, while CI uses the .NET 10 SDK. Desktop Excel is required only for later integration tests; VSTO/Office developer tools are not required because this is an external COM automation process, not an Excel add-in.
+
+The detailed architecture, draft protocol, security requirements, milestones and exact resumption checklist are in [`excel-connector.md`](excel-connector.md). The next checkpoint is a real browser transport spike from local Vite and the deployed HTTPS origin. Do not add Excel COM access until the loopback HTTP/HTTPS decision is validated.
 
 ## 11. Instructions for the next development agent
 

@@ -3,6 +3,8 @@
 A static, client-side SQL workbench for **live Google Sheets documents**. A spreadsheet is a database, a tab is a table, and a column is a field. Use SQL against multiple spreadsheets in one workspace, and commit changes directly to their original cells. No backend, shared credentials, shared project quota, or workbook export/import workflow.
 
 User documentation is available from the in-app **Docs** link or at [`docs/index.html`](docs/index.html). It covers setup, the supported SQL dialect, formulas, JavaScript execution, write safety, and the clearly labeled planned Excel integration.
+
+Developer planning for the future Windows Excel connector is captured in [`excel-connector.md`](excel-connector.md). Its first checkpoint is available under [`connector/`](connector/): a self-contained C#/.NET 10 loopback process with health, pairing and session primitives, but no Excel access yet.
 JavaScript tabs can process fresh snapshots through the `tables` collection, send array output to the result grid, and stage cell assignments, record insertions and logical deletions through the same preview, stale-data check, commit and undo flow as SQL. The live Excel bridge remains planned.
 
 **Developer preview.** Use disposable spreadsheets first. The repository includes automated SQL and request-planning tests; the initial generation environment could not install npm packages or perform a Google OAuth/API integration test. A full browser build and live Google test remain required before production use.

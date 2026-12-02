@@ -1,0 +1,43 @@
+using System.Reflection;
+
+namespace SheetSql.ExcelBridge;
+
+public static class BridgeProtocol
+{
+    public const string Version = "1";
+    public const int Port = 55443;
+    public const int MaxRequestBytes = 16 * 1024;
+    public const int MaxPairingFailures = 10;
+    public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
+
+    public static string ConnectorVersion =>
+        Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString()
+        ?? "unknown";
+}
+
+public sealed record HealthResponse(
+    string ProtocolVersion,
+    string ConnectorVersion,
+    string InstanceId,
+    string ExcelStatus);
+
+public sealed record PairRequest(string? Code);
+
+public sealed record PairResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string TokenType,
+    string AccessToken,
+    DateTimeOffset ExpiresAt);
+
+public sealed record SessionResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string Origin,
+    DateTimeOffset ExpiresAt);
+
+public sealed record ErrorResponse(string ProtocolVersion, ApiError Error);
+
+public sealed record ApiError(string Code, string Message);

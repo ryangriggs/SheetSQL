@@ -1,0 +1,137 @@
+# SheetSQL Excel connector — architecture and resumption plan
+
+**Status:** Checkpoint 1 implemented on December 2, 2026; Excel integration not started.  
+**Pause point:** Checkpoint 1 provides the .NET process/protocol skeleton and pairing/session primitives. The next checkpoint is the browser transport spike.  
+**Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
+
+## 1. Goal
+
+Add live SQL and JavaScript access to workbooks already open in desktop Microsoft Excel. Excel tables must participate alongside Google Sheets sources in the existing `tables` collection and temporary SQL database model. Reads return current calculated values and formula metadata. Previewed writes update the open workbook itself, use the existing stale-data validation and application undo principles, and never silently save the workbook.
+
+This is not an `.xlsx` file importer, an Office.js task-pane add-in, a VSTO add-in or a process that opens a second hidden copy of the user's workbook. The bridge must attach to a running Excel instance and let the user select the intended open workbook.
+
+## 2. Decisions already made
+
+- Language/runtime: C# on .NET 10 LTS.
+- Deliverable: self-contained, single-file `win-x64` executable.
+- Primary OS support: Windows 11 and Microsoft-supported Windows 10 Enterprise/LTSC releases.
+- Windows 7 and Windows 8.1: not supported. A separate legacy connector could be designed later, but it must not constrain this implementation.
+- Excel integration: Windows COM automation against running Excel, not Office.js and not Node.js/winax.
+- Local endpoint: loopback only, tentatively `127.0.0.1:55443`; never bind `0.0.0.0`, a LAN interface or a public interface.
+- Excel access: serialize every COM operation through one dedicated STA thread. Web-request threads must never manipulate Excel COM objects directly.
+- Workbook behavior: never call `Save`, `SaveAs` or close a workbook implicitly. The user retains control of Excel's save/discard prompts.
+- Formula/value behavior: read calculated values through `Value2` and formulas through `Formula2` where supported. Provider-neutral cells remain `blank`, `value`, `formula` or `computed`. Writes deliberately choose a value or formula interface rather than inserting formula text as a literal.
+- Reuse the browser application's existing local SQL/JavaScript engine, preview, formula placeholders, stale-plan rejection and undo journal. Do not move query execution into the connector.
+
+## 3. Development prerequisites
+
+Install Visual Studio 2026 Community with:
+
+- `.NET desktop development` workload;
+- `ASP.NET and web development` workload;
+- .NET 10 SDK;
+- current Windows SDK; and
+- NuGet package manager (normally included).
+
+Desktop Microsoft Excel must be installed for live integration tests. VSTO, Office add-in templates, IIS, SQL Server and C++ build tools are not required for the planned connector.
+
+Before checkpoint 1, the `dotnet` host existed but no SDK was installed. Visual Studio installation subsequently provided SDK 11.0.100 plus .NET 10.0.15 runtime and targeting packs. The solution successfully builds as `net10.0` with C# 14 using those packs. A .NET 10 SDK remains the preferred CI/release toolchain; a newer SDK does not change the connector's target runtime. Verify an environment with:
+
+```powershell
+dotnet --version
+dotnet --list-sdks
+```
+
+The machine must have the .NET 10 runtime and targeting packs. CI explicitly uses a current `10.0.x` SDK.
+
+## 4. Process and COM architecture
+
+The executable will contain two deliberately separated subsystems:
+
+1. A minimal ASP.NET Core/Kestrel loopback API handles JSON, authentication, CORS, request limits and cancellation.
+2. An Excel automation service owns a dedicated STA thread and queues all COM work onto that thread. It discovers Excel through the Windows Running Object Table (ROT), enumerates open workbooks, reads ranges and applies validated changes.
+
+The connector must account for multiple Excel processes. A simple `Excel.Application` active-object lookup may attach to an unintended instance. Workbook discovery should enumerate ROT/monikers and return opaque connector-generated workbook IDs. The browser selects an explicit workbook; API clients must not send arbitrary filesystem paths or COM monikers back as authority.
+
+Release COM references deterministically and avoid retaining short-lived `Range`, `Worksheet` or enumeration objects. Connector shutdown must release its references without closing Excel. COM calls can block while Excel is busy or showing a modal dialog, so operations need cancellation/timeout reporting without unsafe thread termination.
+
+## 5. Draft browser protocol
+
+The protocol will be versioned under `/v1`. This is a draft to validate with a minimal spike before freezing names or payloads.
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/v1/health` | Connector/protocol version and availability; no workbook data |
+| `POST` | `/v1/pair` | Exchange a locally displayed one-time code for a session credential and pin the browser origin |
+| `GET` | `/v1/workbooks` | Enumerate open workbook choices using opaque IDs |
+| `GET` | `/v1/workbooks/{id}/snapshot` | Read worksheets, dimensions, values, formulas and date-system metadata |
+| `POST` | `/v1/workbooks/{id}/validate` | Re-read relevant cells and reject a stale proposed changeset |
+| `POST` | `/v1/workbooks/{id}/apply` | Validate and apply one bounded changeset without saving |
+
+Every response should include a protocol version and structured error code. Snapshot and write DTOs should use the same provider-neutral concepts as Google Sheets while keeping Excel-specific raw values private to the provider adapter. Payload size, cell count, request duration and concurrent-operation limits must be explicit.
+
+The `apply` operation must be idempotency-aware. Never automatically retry after an uncertain COM outcome. On an uncertain response, tell the user to inspect Excel and refresh, just as the Google provider does after an uncertain network write.
+
+## 6. Security requirements
+
+A loopback listener is still reachable by arbitrary web pages and local processes. Binding to loopback is necessary but insufficient.
+
+- Bind explicitly to `127.0.0.1`, not `localhost`, all interfaces or a hostname resolved from user input.
+- Require a high-entropy session credential for every endpoint that exposes workbook names/data or permits writes.
+- Pair through a short-lived, single-use code displayed by the local connector. A successful pair pins the exact browser `Origin` to the credential.
+- Use an explicit CORS allowlist. Never use wildcard origin, especially with credentials.
+- Validate the `Origin` header independently of CORS because non-browser clients are not constrained by CORS.
+- Rate-limit pairing and authentication failures; cap headers, JSON bodies, result cells and write cells.
+- Never accept a client-supplied filesystem path, ProgID, COM moniker or formula target outside the selected opaque workbook/worksheet/cell coordinates.
+- Keep access tokens out of URLs, logs and exception text. Use an authorization header after pairing.
+- Generate a new connector instance identifier and pairing secret at startup. Decide separately whether long-lived paired credentials are stored with Windows DPAPI or require re-pairing each launch.
+- Do not expose an endpoint that runs VBA, arbitrary COM members, arbitrary JavaScript, shell commands or file operations.
+
+Before committing to plain HTTP, run an actual browser spike from both the local Vite origin and the deployed HTTPS origin. Confirm current Chrome/Edge mixed-content, Private Network Access, preflight and loopback behavior. If reliable browser access requires HTTPS, choose a deliberate certificate installation/trust strategy rather than disabling browser security. This transport question is the first unresolved technical risk.
+
+## 7. Data and write semantics
+
+- A workbook is a database alias; a worksheet is a table; a selected rectangular used range supplies columns and rows under the same header/no-header setting used for Google Sheets.
+- Preserve Excel `Value2` scalar fidelity: strings, finite numbers, booleans, errors and blanks. Dates remain numeric Excel serials; report the workbook's 1900/1904 date system.
+- Read formulas separately from calculated values. Prefer `Formula2`; document a compatibility fallback if an installed Excel version lacks it.
+- Detect dynamic-array/spill ownership where Excel exposes it and protect derived spill cells from direct writes.
+- Use bulk two-dimensional SAFEARRAY range reads/writes where safe; do not issue a COM call per cell for large sheets.
+- Changesets contain exact workbook, worksheet, row and column coordinates plus before/after typed values. Re-read all relevant cells immediately before applying.
+- Apply values and formulas through the appropriate Excel property. Preserve unrelated formatting, validation, notes, formulas and cells.
+- JavaScript/SQL logical deletion clears selected row values without physically shifting rows, matching current Google behavior.
+- Application undo is a compensating write after verifying the expected post-commit state. Excel's native Undo stack may be cleared or otherwise affected by automation; do not promise integration with Ctrl+Z.
+- Do not save the workbook automatically after apply or undo.
+
+## 8. Incremental implementation checkpoints
+
+Each checkpoint should be committed and pushed separately, following the existing project workflow.
+
+1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, five-minute single-use pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions. No Excel attachment or writes.
+2. **Transport/browser spike:** add a temporary browser connection diagnostic and verify local Vite plus deployed HTTPS behavior in Chrome/Edge. Resolve HTTP versus locally trusted HTTPS before expanding the API.
+3. **Excel discovery:** dedicated STA dispatcher, ROT enumeration, open workbook/worksheet listing and tests around DTOs/selection. No cell writes.
+4. **Read snapshots:** bulk `Value2`/`Formula2` reads, formula/computed metadata, date system and schema exposure. Integrate Excel as a read-only provider in SheetSQL.
+5. **Previewed writes:** values and formulas, exact-cell changesets, stale validation, bounded apply, no-save guarantee and application undo.
+6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
+
+## 9. Exact resumption checklist
+
+1. Confirm `dotnet build connector/SheetSql.ExcelBridge.sln --configuration Release` and the connector test executable pass.
+2. Commit/push checkpoint 1 before beginning transport work.
+3. Re-read `design.md` and this file; do not re-open the runtime decision.
+4. Begin checkpoint 2 only: test browser access from local Vite and the deployed HTTPS origin, then decide plain loopback HTTP versus installed/trusted HTTPS.
+5. Keep all Excel COM code out of checkpoint 2. Workbook discovery begins only after the transport decision.
+6. Never test future writes against a valuable workbook. Create a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill for later acceptance tests.
+
+## 10. Still-open product choices
+
+These choices were intentionally not guessed before the pause:
+
+- console window for the first developer build versus a tray UI immediately;
+- re-pair on every connector launch versus DPAPI-protected persistent pairing;
+- plain loopback HTTP versus installed/trusted loopback HTTPS after the browser spike;
+- whether port `55443` is fixed, configurable, or discovered through a small fixed bootstrap endpoint;
+- whether the first release supports only x64 Windows or also publishes `win-x86`;
+- how worksheets with multiple unrelated regions choose their exposed table range; and
+- the minimum supported desktop Excel version and exact `Formula2` fallback behavior.
+
+Do not start Excel write support until the first five transport/security choices have explicit answers and read-only workbook discovery has been exercised against multiple running Excel processes.

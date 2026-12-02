@@ -1,0 +1,30 @@
+name: Excel connector
+
+on:
+  push:
+    paths:
+      - "connector/**"
+      - "excel-connector.md"
+      - ".github/workflows/connector.yml"
+  pull_request:
+    paths:
+      - "connector/**"
+      - "excel-connector.md"
+      - ".github/workflows/connector.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build
+        run: dotnet build connector/SheetSql.ExcelBridge.sln --configuration Release
+      - name: Test security and session primitives
+        run: dotnet run --project connector/tests/SheetSql.ExcelBridge.Tests --configuration Release --no-build
