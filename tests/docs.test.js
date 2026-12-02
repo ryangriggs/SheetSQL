@@ -26,6 +26,8 @@ test('JavaScript documentation marks query and staged-write execution available'
  assert.match(html,/formulaAt/);
  assert.match(html,/new Formula/);
  assert.match(html,/new CellValue/);
+ assert.match(html,/orders\.\$insert/);
+ assert.match(html,/orders\.\$delete/);
  assert.match(html,/one destination table/);
  assert.doesNotMatch(html,/Not available in the current build/);
 });

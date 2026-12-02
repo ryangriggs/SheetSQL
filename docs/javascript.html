@@ -33,11 +33,22 @@ hasFormula(row, 1);</code></pre><p><code>cellAt</code> returns the provider-neut
 row[2] = "Reviewed";
 row["Verification date"] = 46357;
 row.$set("length", 120);  // header collides with Array.length
-row["Optional note"] = null;</code></pre><p>Assigning <code>null</code> or <code>undefined</code> clears a cell. A script may read any number of tables but may stage changes for only one destination table per execution. Changing two destination tables is rejected. This release updates existing cells only; inserting and deleting records from JavaScript remain future work.</p><h3>Formula writes</h3><pre><code>row.Total = new Formula("={Quantity}*{Unit price}");
+row["Optional note"] = null;</code></pre><p>Assigning <code>null</code> or <code>undefined</code> clears a cell. A script may read any number of tables but may stage changes for only one destination table per execution. Changing two destination tables is rejected.</p><h3>Formula writes</h3><pre><code>row.Total = new Formula("={Quantity}*{Unit price}");
 
 if (hasFormula(row, "Legacy total")) {
     row["Legacy total"] = new CellValue(79.9375);
-}</code></pre><p><code>Formula</code> intentionally creates or replaces a formula and supports the same <code>{Column name}</code> same-row placeholders as SQL. <code>CellValue</code> intentionally converts an existing formula into a scalar or blank. A plain scalar assignment to an existing formula is rejected, and computed array/spill cells cannot be assigned. Assignments that return a cell to its original value are removed from the patch set.</p><p>After execution, SheetSQL validates physical rows and columns, shows the ordinary before/after preview, refreshes every source before commit, rejects stale data, writes exact cells only, and records the inverse values for application undo.</p>
+}</code></pre><p><code>Formula</code> intentionally creates or replaces a formula and supports the same <code>{Column name}</code> same-row placeholders as SQL. <code>CellValue</code> intentionally converts an existing formula into a scalar or blank. A plain scalar assignment to an existing formula is rejected, and computed array/spill cells cannot be assigned. Assignments that return a cell to its original value are removed from the patch set.</p><h3>Insert and delete records</h3><pre><code>const orders = tables.inventory.Orders;
+
+orders.$insert({
+    Customer: "Alice",
+    Quantity: 3,
+    Total: new Formula("={Quantity}*{Unit price}")
+});
+
+// Arrays use the physical order in orders.$columns.
+orders.$insert(["Bob", 2, 19.95]);
+
+orders.$delete(orders[3]);</code></pre><p><code>$insert()</code> accepts an object with case-insensitive column names or an array in physical column order. Missing values are blank, while an entirely blank record is rejected. Inserted records are staged after the last populated physical row; they are not added to the script's private table array during that execution. <code>$delete(row)</code> stages a logical deletion that clears the row without shifting spreadsheet positions. The row must come from that same table. Formula or computed rows cannot be deleted, and a row cannot be both edited and deleted in one run.</p><p>After execution, SheetSQL validates physical rows and columns, shows the ordinary before/after preview, refreshes every source before commit, rejects stale data, writes exact cells only, and records the inverse values for application undo.</p>
 <h2 id="sandbox">Execution boundary and limits</h2><p>Each run uses a disposable Web Worker and receives only a cloned provider-neutral snapshot—not OAuth tokens, Google configuration or application storage. Its assignments become inert patch descriptions that the main application revalidates. Common network, storage and worker-spawning globals are disabled, dynamic <code>import()</code> is rejected, and a run is terminated after 10 seconds. Source is limited to 100 KB; output is limited to 100,000 rows, 256 columns and 20 MB. Console output retains at most 500 messages.</p><div class="notice warning"><strong>Run scripts you trust</strong>This boundary prevents accidental access and keeps long-running code out of the UI thread, but native browser Workers are not a hardened sandbox for deliberately malicious JavaScript.</div>
 <div class="next-prev"><a href="./formulas.html">← Formulas</a><a href="./excel.html">Excel bridge →</a></div></article>
 <aside><div class="box"><strong>On this page</strong><ul class="toc"><li><a href="#tabs">Create a tab</a></li><li><a href="#tables">tables and rows</a></li><li><a href="#results">results</a></li><li><a href="#formulas">formula inspection</a></li><li><a href="#writes">staged writes</a></li><li><a href="#sandbox">execution limits</a></li></ul></div></aside></main><footer>SheetSQL Live · JavaScript tabs</footer></body></html>
