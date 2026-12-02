@@ -123,6 +123,8 @@ static void TestPairing()
     Equal("https://app.example", session!.Origin);
     False(service.TryValidate("test-token", "https://attacker.example", out _));
     False(service.TryValidate("wrong-token", "https://app.example", out _));
+    False(service.TryPair("00000000", "https://app.example", out _, out failure));
+    Equal(PairingFailure.InvalidCode, failure);
     False(service.TryPair("12345678", "https://app.example", out _, out failure));
     Equal(PairingFailure.AlreadyUsed, failure);
 }

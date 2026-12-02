@@ -67,12 +67,6 @@ public sealed class PairingService
             var now = _timeProvider.GetUtcNow();
             RemoveExpiredSessions(now);
 
-            if (_used)
-            {
-                failure = PairingFailure.AlreadyUsed;
-                return false;
-            }
-
             if (_failedAttempts >= BridgeProtocol.MaxPairingFailures)
             {
                 failure = PairingFailure.Locked;
@@ -91,6 +85,12 @@ public sealed class PairingService
                 failure = _failedAttempts >= BridgeProtocol.MaxPairingFailures
                     ? PairingFailure.Locked
                     : PairingFailure.InvalidCode;
+                return false;
+            }
+
+            if (_used)
+            {
+                failure = PairingFailure.AlreadyUsed;
                 return false;
             }
 
