@@ -25,7 +25,7 @@ public sealed class PairingService
     private readonly string _pairingCode;
     private readonly DateTimeOffset _pairingExpiresAt;
     private int _failedAttempts;
-    private bool _used;
+    private bool _pairingCodeUsed;
 
     public PairingService(TimeProvider timeProvider)
         : this(timeProvider, GeneratePairingCode, GenerateToken)
@@ -59,17 +59,6 @@ public sealed class PairingService
 
     public DateTimeOffset PairingExpiresAt => _pairingExpiresAt;
 
-    public bool IsPaired
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _used;
-            }
-        }
-    }
-
     public bool TryPair(string? code, string origin, out PairingResult? result, out PairingFailure failure)
     {
         result = null;
@@ -99,13 +88,19 @@ public sealed class PairingService
                 return false;
             }
 
-            if (_used)
+            if (_pairingCodeUsed)
             {
                 failure = PairingFailure.AlreadyUsed;
                 return false;
             }
 
-            return CreateSession(origin, now, out result, out failure);
+            var created = CreateSession(origin, now, out result, out failure);
+            if (created)
+            {
+                _pairingCodeUsed = true;
+            }
+
+            return created;
         }
     }
 
@@ -116,12 +111,6 @@ public sealed class PairingService
         {
             var now = _timeProvider.GetUtcNow();
             RemoveExpiredSessions(now);
-            if (_used)
-            {
-                failure = PairingFailure.AlreadyUsed;
-                return false;
-            }
-
             return CreateSession(origin, now, out result, out failure);
         }
     }
@@ -171,7 +160,6 @@ public sealed class PairingService
 
         var session = new BridgeSession(origin, now + BridgeProtocol.SessionLifetime);
         _sessions[HashToken(token)] = session;
-        _used = true;
         failure = PairingFailure.None;
         result = new PairingResult(token, session);
         return true;

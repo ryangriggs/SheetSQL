@@ -39,10 +39,13 @@ export class ExcelBridgeClient {
   try{return await this.#request('/v1/workbooks',{operation:'workbook discovery',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
- async snapshot(workbookId){
+ async snapshot(workbookId,worksheetIds,{allowLarge=false}={}){
   if(!this.paired){this.disconnect();throw new ExcelBridgeError('This browser tab is not paired with the connector.',{code:'not_paired'});}
   if(!/^[a-f0-9]{32}$/i.test(String(workbookId??'')))throw new ExcelBridgeError('Select an open Excel workbook first.',{code:'invalid_workbook'});
-  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/snapshot`,{operation:'workbook snapshot',headers:{Authorization:`Bearer ${this.session.accessToken}`}});}
+  if(!Array.isArray(worksheetIds)||!worksheetIds.length||worksheetIds.some(id=>!/^[a-f0-9]{32}$/i.test(String(id??''))))throw new ExcelBridgeError('Select one or more Excel worksheets first.',{code:'invalid_worksheet'});
+  let query=new URLSearchParams();for(const id of [...new Set(worksheetIds)])query.append('worksheetId',id);
+  if(allowLarge)query.set('allowLarge','true');
+  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/snapshot?${query}`,{operation:'worksheet snapshot',headers:{Authorization:`Bearer ${this.session.accessToken}`},timeoutMs:Math.max(this.timeoutMs,75000)});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
  async apply(workbookId,worksheetId,changes,guards=[]){
@@ -70,8 +73,8 @@ export class ExcelBridgeClient {
   }
   throw new ExcelBridgeError('The local connection request expired. Try again.',{code:'connection_expired',status:410});
  }
- async #request(path,{operation,method='GET',headers={},body}={}){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),this.timeoutMs);
+ async #request(path,{operation,method='GET',headers={},body,timeoutMs=this.timeoutMs}={}){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   let response;
   try{
    response=await this.fetchImpl(this.endpoint+path,{method,headers,body,mode:'cors',cache:'no-store',credentials:'omit',targetAddressSpace:'loopback',signal:controller.signal});

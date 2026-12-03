@@ -9,7 +9,6 @@ public enum ConnectionApprovalStatus
     Approved,
     Denied,
     Expired,
-    AlreadyUsed,
     Busy,
     NotFound
 }
@@ -76,11 +75,6 @@ public sealed class ConnectionApprovalService
             if (_active?.Status is ConnectionApprovalStatus.Expired)
             {
                 _active = null;
-            }
-
-            if (_pairing.IsPaired)
-            {
-                return new ConnectionApprovalResult(ConnectionApprovalStatus.AlreadyUsed);
             }
 
             if (_active is not null)
@@ -160,16 +154,14 @@ public sealed class ConnectionApprovalService
                 return;
             }
 
-            if (_pairing.TryApprove(request.Origin, out var pairing, out var failure))
+            if (_pairing.TryApprove(request.Origin, out var pairing, out _))
             {
                 request.Pairing = pairing;
                 request.Status = ConnectionApprovalStatus.Approved;
                 return;
             }
 
-            request.Status = failure is PairingFailure.AlreadyUsed
-                ? ConnectionApprovalStatus.AlreadyUsed
-                : ConnectionApprovalStatus.Denied;
+            request.Status = ConnectionApprovalStatus.Denied;
         }
     }
 

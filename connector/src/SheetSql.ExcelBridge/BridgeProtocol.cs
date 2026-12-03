@@ -10,12 +10,15 @@ public static class BridgeProtocol
     public const int MaxPairingFailures = 10;
     public const int MaxWorkbookChoices = 100;
     public const int MaxWorksheetsPerWorkbook = 500;
-    public const int MaxSnapshotCells = 250_000;
+    public const int RecommendedSnapshotCells = 250_000;
+    public const int MaxSnapshotCells = 2_000_000;
+    public const int MaxSnapshotChunkCells = 100_000;
     public const int MaxWriteCells = 10_000;
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
+    public static readonly TimeSpan ExcelSnapshotTimeout = TimeSpan.FromSeconds(60);
 
     public static string ConnectorVersion =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion

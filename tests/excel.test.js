@@ -84,19 +84,22 @@ test('Excel bridge retrieves workbook discovery only with the paired bearer sess
  assert.equal(requests.at(-1).options.headers.Authorization,'Bearer workbook-token');
 });
 
-test('Excel bridge retrieves a selected workbook snapshot with bearer authorization',async()=>{
- let storage=new MemoryStorage(),requests=[],id='a'.repeat(32);
+test('Excel bridge retrieves selected worksheet snapshots with bearer authorization',async()=>{
+ let storage=new MemoryStorage(),requests=[],id='a'.repeat(32),first='b'.repeat(32),second='c'.repeat(32);
  let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
   requests.push({url,options});
   if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'snapshot-token',expiresAt:future});
   return response({protocolVersion:'1',instanceId:'one',workbookId:id,name:'Book.xlsx',dateSystem:'1900',worksheets:[]});
  }});
  await client.pair('12345678');
- let snapshot=await client.snapshot(id);
+ let snapshot=await client.snapshot(id,[first,second]);
  assert.equal(snapshot.name,'Book.xlsx');
- assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot`);
+ assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot?worksheetId=${first}&worksheetId=${second}`);
  assert.equal(requests.at(-1).options.headers.Authorization,'Bearer snapshot-token');
- await assert.rejects(()=>client.snapshot('../path'),error=>error.code==='invalid_workbook');
+ await client.snapshot(id,[first],{allowLarge:true});
+ assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot?worksheetId=${first}&allowLarge=true`);
+ await assert.rejects(()=>client.snapshot('../path',[first]),error=>error.code==='invalid_workbook');
+ await assert.rejects(()=>client.snapshot(id,[]),error=>error.code==='invalid_worksheet');
 });
 
 test('Excel bridge submits bounded typed cell changes with bearer authorization',async()=>{

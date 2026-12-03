@@ -214,7 +214,9 @@ app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
 
     try
     {
-        var snapshot = await discovery.ReadSnapshotAsync(workbookId, context.RequestAborted);
+        var worksheetIds = context.Request.Query["worksheetId"].Select(value => value ?? string.Empty).ToArray();
+        var allowLargeSnapshot = bool.TryParse(context.Request.Query["allowLarge"], out var allowLarge) && allowLarge;
+        var snapshot = await discovery.ReadSnapshotAsync(workbookId, worksheetIds, allowLargeSnapshot, context.RequestAborted);
         return Results.Json(new WorkbookSnapshotResponse(
             BridgeProtocol.Version,
             pairing.InstanceId,
@@ -228,9 +230,17 @@ app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
     {
         return Error(404, "excel_workbook_not_found", "The selected workbook is no longer open. Refresh workbook discovery.");
     }
+    catch (ExcelWorksheetNotFoundException)
+    {
+        return Error(404, "excel_worksheet_not_found", "Select one or more worksheets from the selected workbook and retry.");
+    }
     catch (ExcelSnapshotLimitException exception)
     {
         return Error(413, "excel_snapshot_limit", exception.Message);
+    }
+    catch (ExcelSnapshotConfirmationRequiredException exception)
+    {
+        return Error(413, "excel_snapshot_confirmation_required", exception.Message);
     }
     catch (TimeoutException)
     {
@@ -375,7 +385,6 @@ static IResult ApprovalResult(ConnectionApprovalResult approval, string instance
             approval.Pairing.Session.ExpiresAt)),
         ConnectionApprovalStatus.Denied => Error(403, "connection_denied", "The local connection request was denied."),
         ConnectionApprovalStatus.Expired => Error(410, "connection_expired", "The local connection request expired. Try again."),
-        ConnectionApprovalStatus.AlreadyUsed => Error(409, "pairing_used", "This connector session has already been granted to another browser tab. Restart the connector to pair again."),
         ConnectionApprovalStatus.Busy => Error(429, "connection_busy", "Another browser origin already has a pending connection request."),
         _ => Error(404, "connection_request_not_found", "The local connection request was not found or belongs to another origin.")
     };

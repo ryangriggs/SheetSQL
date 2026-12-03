@@ -3,7 +3,10 @@ namespace SheetSql.ExcelBridge;
 public interface IExcelDiscoverySource
 {
     IReadOnlyList<DiscoveredWorkbook> Discover();
-    DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey);
+    DiscoveredWorkbookSnapshot ReadSnapshot(
+        string workbookKey,
+        IReadOnlyList<int> worksheetIndexes,
+        bool allowLargeSnapshot);
     void ApplyChanges(
         string workbookKey,
         int worksheetIndex,
@@ -37,7 +40,12 @@ public sealed record DiscoveredWorksheetSnapshot(
     int RowCount,
     int ColumnCount,
     string FormulaMode,
-    IReadOnlyList<SnapshotRow> Rows);
+    IReadOnlyList<SnapshotRow> Rows,
+    int ExcelUsedStartRow = 1,
+    int ExcelUsedStartColumn = 1,
+    int ExcelUsedRowCount = 0,
+    int ExcelUsedColumnCount = 0,
+    int WorksheetIndex = 0);
 
 public sealed record SnapshotRow(int RowNumber, IReadOnlyList<SnapshotCell> Cells);
 
@@ -56,7 +64,11 @@ public sealed record WorksheetSnapshot(
     int RowCount,
     int ColumnCount,
     string FormulaMode,
-    IReadOnlyList<SnapshotRow> Rows);
+    IReadOnlyList<SnapshotRow> Rows,
+    int ExcelUsedStartRow,
+    int ExcelUsedStartColumn,
+    int ExcelUsedRowCount,
+    int ExcelUsedColumnCount);
 
 public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscoverySource source)
 {
@@ -118,6 +130,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
 
     public async Task<WorkbookSnapshot> ReadSnapshotAsync(
         string workbookId,
+        IReadOnlyList<string> worksheetIds,
+        bool allowLargeSnapshot = false,
         CancellationToken cancellationToken = default)
     {
         string workbookKey;
@@ -129,23 +143,45 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             }
         }
 
-        var discovered = await dispatcher.InvokeAsync(() => source.ReadSnapshot(workbookKey))
-            .WaitAsync(BridgeProtocol.ExcelOperationTimeout, cancellationToken);
+        if (worksheetIds.Count < 1 || worksheetIds.Count > BridgeProtocol.MaxWorksheetsPerWorkbook)
+        {
+            throw new ExcelWorksheetNotFoundException();
+        }
+
+        var requested = new List<(string Id, WorksheetLocator Locator)>(worksheetIds.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        lock (_worksheetLocatorsById)
+        {
+            foreach (var worksheetId in worksheetIds)
+            {
+                if (!seen.Add(worksheetId)
+                    || !_worksheetLocatorsById.TryGetValue(worksheetId, out var locator)
+                    || !string.Equals(locator.WorkbookId, workbookId, StringComparison.Ordinal))
+                {
+                    throw new ExcelWorksheetNotFoundException();
+                }
+
+                requested.Add((worksheetId, locator));
+            }
+        }
+
+        var indexes = requested.Select(item => item.Locator.WorksheetIndex).ToArray();
+        var discovered = await dispatcher.InvokeAsync(() => source.ReadSnapshot(workbookKey, indexes, allowLargeSnapshot))
+            .WaitAsync(BridgeProtocol.ExcelSnapshotTimeout, cancellationToken);
         var cellArea = discovered.Worksheets.Sum(sheet => (long)sheet.RowCount * sheet.ColumnCount);
         if (cellArea > BridgeProtocol.MaxSnapshotCells)
         {
             throw new ExcelSnapshotLimitException(cellArea);
         }
 
-        var duplicateWorksheetKeys = DuplicateWorksheetKeys(discovered.Worksheets.Select(sheet => sheet.WorksheetKey));
-        var worksheets = discovered.Worksheets.Select((sheet, index) =>
+        var requestedIdsByIndex = requested.ToDictionary(item => item.Locator.WorksheetIndex, item => item.Id);
+        var worksheets = discovered.Worksheets.Select(sheet =>
         {
-            var worksheetId = OpaqueId(_worksheetIds, WorksheetIdentityKey(
-                discovered.WorkbookKey,
-                sheet.WorksheetKey,
-                index,
-                duplicateWorksheetKeys));
-            RememberWorksheet(worksheetId, workbookId, discovered.WorkbookKey, index + 1, sheet.Name);
+            if (!requestedIdsByIndex.TryGetValue(sheet.WorksheetIndex, out var worksheetId))
+            {
+                throw new ExcelWorksheetNotFoundException();
+            }
+            RememberWorksheet(worksheetId, workbookId, discovered.WorkbookKey, sheet.WorksheetIndex, sheet.Name);
             return new WorksheetSnapshot(
                 worksheetId,
                 sheet.Name,
@@ -155,7 +191,11 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 sheet.RowCount,
                 sheet.ColumnCount,
                 sheet.FormulaMode,
-                sheet.Rows);
+                sheet.Rows,
+                sheet.ExcelUsedStartRow,
+                sheet.ExcelUsedStartColumn,
+                sheet.ExcelUsedRowCount,
+                sheet.ExcelUsedColumnCount);
         }).ToArray();
         return new WorkbookSnapshot(
             workbookId,
@@ -369,5 +409,27 @@ public sealed class ExcelReadOnlyException : Exception
     }
 }
 
-public sealed class ExcelSnapshotLimitException(long cellCount) : Exception(
-    $"The Excel snapshot area contains {cellCount} cells, exceeding the {BridgeProtocol.MaxSnapshotCells} cell safety limit.");
+public sealed class ExcelSnapshotLimitException(
+    long cellCount,
+    int? rowCount = null,
+    int? columnCount = null) : Exception(
+    rowCount.HasValue && columnCount.HasValue
+        ? $"The Excel content rectangle is {rowCount.Value} rows by {columnCount.Value} columns ({cellCount} cells), exceeding the {BridgeProtocol.MaxSnapshotCells} cell safety limit."
+        : $"The Excel snapshot area contains {cellCount} cells, exceeding the {BridgeProtocol.MaxSnapshotCells} cell safety limit.");
+
+public sealed class ExcelSnapshotConfirmationRequiredException : Exception
+{
+    public ExcelSnapshotConfirmationRequiredException(
+        string worksheetName,
+        long cellCount,
+        int rowCount,
+        int columnCount) : base(
+        $"The requested worksheet '{worksheetName}' has a {rowCount} by {columnCount} content rectangle ({cellCount} cells), exceeding the recommended maximum of {BridgeProtocol.RecommendedSnapshotCells} cells. Loading it may reduce performance.")
+    {
+    }
+
+    public ExcelSnapshotConfirmationRequiredException(long cellCount, int worksheetCount) : base(
+        $"The {worksheetCount} requested worksheets contain {cellCount} cells across their content rectangles, exceeding the recommended maximum of {BridgeProtocol.RecommendedSnapshotCells} cells. Loading them may reduce performance.")
+    {
+    }
+}

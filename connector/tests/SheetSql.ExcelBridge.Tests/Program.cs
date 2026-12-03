@@ -19,7 +19,7 @@ var tests = new (string Name, Action Run)[]
     ("bearer authorization is parsed strictly", TestBearerTokens),
     ("pairing creates one origin-bound session", TestPairing),
     ("pairing expires and locks after repeated failures", TestPairingLimits),
-    ("local approval creates an origin-bound session and handles denial", TestConnectionApproval),
+    ("local approval creates repeated origin-bound sessions and handles denial", TestConnectionApproval),
     ("sessions expire", TestSessionExpiry),
     ("Excel work is serialized on a dedicated STA thread", TestStaDispatcher),
     ("workbook discovery exposes stable opaque identities without paths", TestDiscoveryIdentities),
@@ -55,14 +55,14 @@ static async Task<int> InspectLiveExcelSchema()
     Console.WriteLine($"Found {discovery.Workbooks.Count} workbook(s).");
     foreach (var workbook in discovery.Workbooks)
     {
-        var snapshot = await service.ReadSnapshotAsync(workbook.Id);
+        var snapshot = await service.ReadSnapshotAsync(workbook.Id, workbook.Worksheets.Select(sheet => sheet.Id).ToArray());
         Console.WriteLine($"Workbook {snapshot.Name}: {snapshot.Worksheets.Count} worksheet(s), date system {snapshot.DateSystem}.");
         foreach (var sheet in snapshot.Worksheets)
         {
             var populatedCells = sheet.Rows.Sum(row => row.Cells.Count);
             var formulas = sheet.Rows.Sum(row => row.Cells.Count(cell => cell.Type == "formula"));
             var computed = sheet.Rows.Sum(row => row.Cells.Count(cell => cell.Type == "computed"));
-            Console.WriteLine($"  {sheet.Name}: start R{sheet.StartRow}C{sheet.StartColumn}, {sheet.RowCount}x{sheet.ColumnCount}, {sheet.Rows.Count} populated row(s), {populatedCells} populated cell(s), {formulas} formula(s), {computed} computed cell(s), {sheet.FormulaMode}.");
+            Console.WriteLine($"  {sheet.Name}: content R{sheet.StartRow}C{sheet.StartColumn} {sheet.RowCount}x{sheet.ColumnCount}, Excel UsedRange R{sheet.ExcelUsedStartRow}C{sheet.ExcelUsedStartColumn} {sheet.ExcelUsedRowCount}x{sheet.ExcelUsedColumnCount}, {sheet.Rows.Count} populated row(s), {populatedCells} populated cell(s), {formulas} formula(s), {computed} computed cell(s), {sheet.FormulaMode}.");
         }
     }
 
@@ -109,11 +109,11 @@ static async Task<int> RunLiveProtocolSmoke(string pairingCode)
     True(workbooks?.ExcelStatus is "ready" or "not-running");
 
     var snapshotSummary = "no workbook open";
-    if (workbooks!.Workbooks.Count > 0)
+    if (workbooks!.Workbooks.Count > 0 && workbooks.Workbooks[0].Worksheets.Count > 0)
     {
         using var snapshotRequest = new HttpRequestMessage(
             HttpMethod.Get,
-            $"/v1/workbooks/{workbooks.Workbooks[0].Id}/snapshot");
+            $"/v1/workbooks/{workbooks.Workbooks[0].Id}/snapshot?worksheetId={workbooks.Workbooks[0].Worksheets[0].Id}");
         snapshotRequest.Headers.Add("Origin", origin);
         snapshotRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
         using var snapshotResponse = await client.SendAsync(snapshotRequest);
@@ -198,7 +198,8 @@ static void TestPairingLimits()
 static void TestConnectionApproval()
 {
     var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-02T12:00:00Z"));
-    var pairing = new PairingService(clock, () => "12345678", () => "approved-token");
+    var tokens = new Queue<string>(["approved-token-1", "approved-token-2", "other-origin-token"]);
+    var pairing = new PairingService(clock, () => "12345678", () => tokens.Dequeue());
     var approvals = new ConnectionApprovalService(clock, pairing, new FakeApprovalPrompt(true));
     var started = approvals.Start("https://app.example");
     Equal(ConnectionApprovalStatus.Pending, started.Status);
@@ -211,9 +212,34 @@ static void TestConnectionApproval()
         return approved.Status is not ConnectionApprovalStatus.Pending;
     }, TimeSpan.FromSeconds(2)));
     Equal(ConnectionApprovalStatus.Approved, approved!.Status);
-    Equal("approved-token", approved.Pairing!.AccessToken);
-    True(pairing.TryValidate("approved-token", "https://app.example", out _));
-    False(pairing.TryValidate("approved-token", "https://attacker.example", out _));
+    Equal("approved-token-1", approved.Pairing!.AccessToken);
+    True(pairing.TryValidate("approved-token-1", "https://app.example", out _));
+    False(pairing.TryValidate("approved-token-1", "https://attacker.example", out _));
+
+    var restarted = approvals.Start("https://app.example");
+    Equal(ConnectionApprovalStatus.Pending, restarted.Status);
+    ConnectionApprovalResult? reapproved = null;
+    True(SpinWait.SpinUntil(() =>
+    {
+        reapproved = approvals.Poll(restarted.RequestId!, "https://app.example");
+        return reapproved.Status is not ConnectionApprovalStatus.Pending;
+    }, TimeSpan.FromSeconds(2)));
+    Equal(ConnectionApprovalStatus.Approved, reapproved!.Status);
+    Equal("approved-token-2", reapproved.Pairing!.AccessToken);
+    True(pairing.TryValidate("approved-token-1", "https://app.example", out _));
+    True(pairing.TryValidate("approved-token-2", "https://app.example", out _));
+
+    var otherOriginStart = approvals.Start("https://other.example");
+    ConnectionApprovalResult? otherOriginApproved = null;
+    True(SpinWait.SpinUntil(() =>
+    {
+        otherOriginApproved = approvals.Poll(otherOriginStart.RequestId!, "https://other.example");
+        return otherOriginApproved.Status is not ConnectionApprovalStatus.Pending;
+    }, TimeSpan.FromSeconds(2)));
+    Equal(ConnectionApprovalStatus.Approved, otherOriginApproved!.Status);
+    Equal("other-origin-token", otherOriginApproved.Pairing!.AccessToken);
+    True(pairing.TryValidate("other-origin-token", "https://other.example", out _));
+    False(pairing.TryValidate("other-origin-token", "https://app.example", out _));
 
     var deniedPairing = new PairingService(clock, () => "87654321", () => "denied-token");
     var deniedApprovals = new ConnectionApprovalService(clock, deniedPairing, new FakeApprovalPrompt(false));
@@ -310,7 +336,11 @@ static void TestSnapshots()
                 new SnapshotRow(2, [
                     new SnapshotCell(1, "value", "Alpha", null),
                     new SnapshotCell(2, "formula", 3d, "=1+2")])
-            ]),
+            ],
+            1,
+            1,
+            600_000,
+            2),
         new DiscoveredWorksheetSnapshot(
             "",
             "Other",
@@ -323,7 +353,10 @@ static void TestSnapshots()
             [])]));
     var service = new ExcelDiscoveryService(dispatcher, source);
     var choices = service.DiscoverAsync().GetAwaiter().GetResult();
-    var result = service.ReadSnapshotAsync(choices.Workbooks.Single().Id).GetAwaiter().GetResult();
+    var selectedWorkbook = choices.Workbooks.Single();
+    var result = service.ReadSnapshotAsync(
+        selectedWorkbook.Id,
+        selectedWorkbook.Worksheets.Select(sheet => sheet.Id).ToArray()).GetAwaiter().GetResult();
 
     Equal("1904", result.DateSystem);
     Equal("Book.xlsx", result.Name);
@@ -331,8 +364,17 @@ static void TestSnapshots()
     Equal(choices.Workbooks[0].Worksheets[1].Id, result.Worksheets[1].Id);
     False(result.Worksheets[0].Id == result.Worksheets[1].Id);
     Equal("=1+2", result.Worksheets[0].Rows[1].Cells[1].Formula);
+    Equal(2, result.Worksheets[0].RowCount);
+    Equal(600_000, result.Worksheets[0].ExcelUsedRowCount);
+    Equal(2, result.Worksheets[0].ExcelUsedColumnCount);
     False(result.WorkbookId == "book-1");
-    Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown").GetAwaiter().GetResult());
+    var targeted = service.ReadSnapshotAsync(
+        selectedWorkbook.Id,
+        [selectedWorkbook.Worksheets[1].Id]).GetAwaiter().GetResult();
+    Equal(1, targeted.Worksheets.Count);
+    Equal("Other", targeted.Worksheets[0].Name);
+    Equal(selectedWorkbook.Worksheets[1].Id, targeted.Worksheets[0].Id);
+    Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown", [selectedWorkbook.Worksheets[0].Id]).GetAwaiter().GetResult());
 }
 
 static void TestSnapshotLimits()
@@ -340,7 +382,33 @@ static void TestSnapshotLimits()
     using var dispatcher = new StaDispatcher();
     var discovered = new DiscoveredWorkbook("process-1", "book-1", "Large.xlsx", false, [
         new DiscoveredWorksheet("SheetCode1", "Data", "visible")]);
-    var source = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
+    var confirmationSource = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
+        "book-1",
+        "Large.xlsx",
+        false,
+        false,
+        [new DiscoveredWorksheetSnapshot(
+            "SheetCode1",
+            "Data",
+            "visible",
+            1,
+            1,
+            BridgeProtocol.RecommendedSnapshotCells + 1,
+            1,
+            "formula2",
+            [])]));
+    var service = new ExcelDiscoveryService(dispatcher, confirmationSource);
+    var choices = service.DiscoverAsync().GetAwaiter().GetResult();
+    Throws<ExcelSnapshotConfirmationRequiredException>(() => service.ReadSnapshotAsync(
+        choices.Workbooks[0].Id,
+        [choices.Workbooks[0].Worksheets[0].Id]).GetAwaiter().GetResult());
+    var approved = service.ReadSnapshotAsync(
+        choices.Workbooks[0].Id,
+        [choices.Workbooks[0].Worksheets[0].Id],
+        allowLargeSnapshot: true).GetAwaiter().GetResult();
+    Equal(BridgeProtocol.RecommendedSnapshotCells + 1, approved.Worksheets[0].RowCount);
+
+    var hardSource = new FakeDiscoverySource([discovered], new DiscoveredWorkbookSnapshot(
         "book-1",
         "Large.xlsx",
         false,
@@ -355,9 +423,12 @@ static void TestSnapshotLimits()
             1,
             "formula2",
             [])]));
-    var service = new ExcelDiscoveryService(dispatcher, source);
-    var choices = service.DiscoverAsync().GetAwaiter().GetResult();
-    Throws<ExcelSnapshotLimitException>(() => service.ReadSnapshotAsync(choices.Workbooks[0].Id).GetAwaiter().GetResult());
+    var hardService = new ExcelDiscoveryService(dispatcher, hardSource);
+    var hardChoices = hardService.DiscoverAsync().GetAwaiter().GetResult();
+    Throws<ExcelSnapshotLimitException>(() => hardService.ReadSnapshotAsync(
+        hardChoices.Workbooks[0].Id,
+        [hardChoices.Workbooks[0].Worksheets[0].Id],
+        allowLargeSnapshot: true).GetAwaiter().GetResult());
 }
 
 static void TestWrites()
@@ -464,12 +535,35 @@ sealed class FakeDiscoverySource(
         return workbooks;
     }
 
-    public DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey)
+    public DiscoveredWorkbookSnapshot ReadSnapshot(
+        string workbookKey,
+        IReadOnlyList<int> worksheetIndexes,
+        bool allowLargeSnapshot)
     {
         ApartmentState = Thread.CurrentThread.GetApartmentState();
         if (snapshot is not null && snapshot.WorkbookKey == workbookKey)
         {
-            return snapshot;
+            var selected = snapshot with
+            {
+                Worksheets = snapshot.Worksheets
+                    .Select((sheet, index) => sheet with { WorksheetIndex = index + 1 })
+                    .Where(sheet => worksheetIndexes.Contains(sheet.WorksheetIndex))
+                    .ToArray()
+            };
+            var oversized = selected.Worksheets.FirstOrDefault(sheet => (long)sheet.RowCount * sheet.ColumnCount > BridgeProtocol.RecommendedSnapshotCells);
+            if (oversized is not null)
+            {
+                var area = (long)oversized.RowCount * oversized.ColumnCount;
+                if (area > BridgeProtocol.MaxSnapshotCells)
+                {
+                    throw new ExcelSnapshotLimitException(area, oversized.RowCount, oversized.ColumnCount);
+                }
+                if (!allowLargeSnapshot)
+                {
+                    throw new ExcelSnapshotConfirmationRequiredException(oversized.Name, area, oversized.RowCount, oversized.ColumnCount);
+                }
+            }
+            return selected;
         }
 
         var workbook = workbooks.SingleOrDefault(item => item.WorkbookKey == workbookKey)
@@ -479,7 +573,7 @@ sealed class FakeDiscoverySource(
             workbook.Name,
             workbook.IsReadOnly,
             false,
-            workbook.Worksheets.Select(sheet => new DiscoveredWorksheetSnapshot(
+            workbook.Worksheets.Select((sheet, index) => new DiscoveredWorksheetSnapshot(
                 sheet.WorksheetKey,
                 sheet.Name,
                 sheet.Visibility,
@@ -488,7 +582,10 @@ sealed class FakeDiscoverySource(
                 1,
                 1,
                 "formula2",
-                [])).ToArray());
+                [],
+                WorksheetIndex: index + 1))
+                .Where(sheet => worksheetIndexes.Contains(sheet.WorksheetIndex))
+                .ToArray());
     }
 
     public void ApplyChanges(

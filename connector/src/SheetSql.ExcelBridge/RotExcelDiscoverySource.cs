@@ -64,7 +64,10 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             .ToArray();
     }
 
-    public DiscoveredWorkbookSnapshot ReadSnapshot(string workbookKey)
+    public DiscoveredWorkbookSnapshot ReadSnapshot(
+        string workbookKey,
+        IReadOnlyList<int> worksheetIndexes,
+        bool allowLargeSnapshot)
     {
         var separator = workbookKey.IndexOf('\n');
         if (separator <= 0
@@ -91,7 +94,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 
         try
         {
-            var snapshot = ReadSnapshotCandidate(nativeObject, workbookKey);
+            var snapshot = ReadSnapshotCandidate(nativeObject, workbookKey, worksheetIndexes, allowLargeSnapshot);
             return snapshot ?? throw new ExcelWorkbookNotFoundException();
         }
         finally
@@ -382,7 +385,11 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             ?? value.BoolValue;
     }
 
-    private static DiscoveredWorkbookSnapshot? ReadSnapshotCandidate(object candidate, string workbookKey)
+    private static DiscoveredWorkbookSnapshot? ReadSnapshotCandidate(
+        object candidate,
+        string workbookKey,
+        IReadOnlyList<int> worksheetIndexes,
+        bool allowLargeSnapshot)
     {
         dynamic value = candidate;
         object? applicationObject = null;
@@ -420,7 +427,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                             ?? "Workbook";
                         if (handle.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + fullName == workbookKey)
                         {
-                            return ReadWorkbookSnapshot(workbookObject, workbookKey);
+                            return ReadWorkbookSnapshot(workbookObject, workbookKey, worksheetIndexes, allowLargeSnapshot);
                         }
                     }
                     finally
@@ -443,7 +450,11 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         }
     }
 
-    private static DiscoveredWorkbookSnapshot ReadWorkbookSnapshot(object workbookObject, string workbookKey)
+    private static DiscoveredWorkbookSnapshot ReadWorkbookSnapshot(
+        object workbookObject,
+        string workbookKey,
+        IReadOnlyList<int> worksheetIndexes,
+        bool allowLargeSnapshot)
     {
         dynamic workbook = workbookObject;
         object? worksheetsObject = null;
@@ -455,19 +466,32 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             worksheetsObject = workbook.Worksheets;
             dynamic worksheets = worksheetsObject;
             var count = Convert.ToInt32(worksheets.Count, System.Globalization.CultureInfo.InvariantCulture);
+            var selected = worksheetIndexes.ToHashSet();
+            if (selected.Count != worksheetIndexes.Count || selected.Any(index => index < 1 || index > count))
+            {
+                throw new ExcelWorksheetNotFoundException();
+            }
             var snapshots = new List<DiscoveredWorksheetSnapshot>(count);
             long cellArea = 0;
             for (var index = 1; index <= count; index++)
             {
+                if (!selected.Contains(index))
+                {
+                    continue;
+                }
                 object? worksheetObject = null;
                 try
                 {
                     worksheetObject = worksheets.Item(index);
-                    var snapshot = ReadWorksheetSnapshot(worksheetObject, index);
+                    var snapshot = ReadWorksheetSnapshot(worksheetObject, index, allowLargeSnapshot);
                     cellArea += (long)snapshot.RowCount * snapshot.ColumnCount;
                     if (cellArea > BridgeProtocol.MaxSnapshotCells)
                     {
                         throw new ExcelSnapshotLimitException(cellArea);
+                    }
+                    if (!allowLargeSnapshot && cellArea > BridgeProtocol.RecommendedSnapshotCells)
+                    {
+                        throw new ExcelSnapshotConfirmationRequiredException(cellArea, selected.Count);
                     }
 
                     snapshots.Add(snapshot);
@@ -486,10 +510,20 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         }
     }
 
-    private static DiscoveredWorksheetSnapshot ReadWorksheetSnapshot(object worksheetObject, int index)
+    private static DiscoveredWorksheetSnapshot ReadWorksheetSnapshot(
+        object worksheetObject,
+        int index,
+        bool allowLargeSnapshot)
     {
         dynamic worksheet = worksheetObject;
         object? usedRangeObject = null;
+        object? worksheetCellsObject = null;
+        object? firstUsedCellObject = null;
+        object? lastUsedCellObject = null;
+        object? firstRowCellObject = null;
+        object? lastRowCellObject = null;
+        object? firstColumnCellObject = null;
+        object? lastColumnCellObject = null;
         object? rowsObject = null;
         object? columnsObject = null;
         try
@@ -505,87 +539,225 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             columnsObject = usedRange.Columns;
             dynamic rangeRows = rowsObject;
             dynamic rangeColumns = columnsObject;
-            var rowCount = Convert.ToInt32(rangeRows.Count, System.Globalization.CultureInfo.InvariantCulture);
-            var columnCount = Convert.ToInt32(rangeColumns.Count, System.Globalization.CultureInfo.InvariantCulture);
+            var excelUsedRowCount = Convert.ToInt32(rangeRows.Count, System.Globalization.CultureInfo.InvariantCulture);
+            var excelUsedColumnCount = Convert.ToInt32(rangeColumns.Count, System.Globalization.CultureInfo.InvariantCulture);
+            var excelUsedLastRow = checked(startRow + excelUsedRowCount - 1);
+            var excelUsedLastColumn = checked(startColumn + excelUsedColumnCount - 1);
+
+            worksheetCellsObject = worksheet.Cells;
+            dynamic worksheetCells = worksheetCellsObject;
+            firstUsedCellObject = worksheetCells.Item(startRow, startColumn);
+            lastUsedCellObject = worksheetCells.Item(excelUsedLastRow, excelUsedLastColumn);
+            firstRowCellObject = FindContentCell(usedRangeObject, lastUsedCellObject, searchByRows: true, findFirst: true);
+            if (firstRowCellObject is null)
+            {
+                return new DiscoveredWorksheetSnapshot(
+                    codeName,
+                    name,
+                    visibility,
+                    1,
+                    1,
+                    0,
+                    0,
+                    "formula2",
+                    Array.Empty<SnapshotRow>(),
+                    startRow,
+                    startColumn,
+                    excelUsedRowCount,
+                    excelUsedColumnCount,
+                    index);
+            }
+
+            lastRowCellObject = FindContentCell(usedRangeObject, firstUsedCellObject, searchByRows: true, findFirst: false);
+            firstColumnCellObject = FindContentCell(usedRangeObject, lastUsedCellObject, searchByRows: false, findFirst: true);
+            lastColumnCellObject = FindContentCell(usedRangeObject, firstUsedCellObject, searchByRows: false, findFirst: false);
+            if (lastRowCellObject is null || firstColumnCellObject is null || lastColumnCellObject is null)
+            {
+                throw new COMException("Excel returned inconsistent content bounds for the worksheet.");
+            }
+
+            startRow = Coordinate(firstRowCellObject, "Row");
+            startColumn = Coordinate(firstColumnCellObject, "Column");
+            var lastRow = Coordinate(lastRowCellObject, "Row");
+            var lastColumn = Coordinate(lastColumnCellObject, "Column");
+            var rowCount = checked(lastRow - startRow + 1);
+            var columnCount = checked(lastColumn - startColumn + 1);
             var cellArea = (long)rowCount * columnCount;
             if (cellArea > BridgeProtocol.MaxSnapshotCells)
             {
-                throw new ExcelSnapshotLimitException(cellArea);
+                throw new ExcelSnapshotLimitException(cellArea, rowCount, columnCount);
             }
-
-            object? values = usedRange.Value2;
-            object? formulas;
-            var formulaMode = "formula2";
-            try
+            if (!allowLargeSnapshot && cellArea > BridgeProtocol.RecommendedSnapshotCells)
             {
-                formulas = usedRange.Formula2;
-            }
-            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
-            {
-                formulas = usedRange.Formula;
-                formulaMode = "formula";
-            }
-            catch (COMException)
-            {
-                formulas = usedRange.Formula;
-                formulaMode = "formula";
+                throw new ExcelSnapshotConfirmationRequiredException(name, cellArea, rowCount, columnCount);
             }
 
-            var inspectSpills = formulaMode == "formula2" && MayContainSpill(usedRangeObject);
-            var rows = new List<SnapshotRow>();
-            for (var rowOffset = 0; rowOffset < rowCount; rowOffset++)
-            {
-                var cells = new List<SnapshotCell>();
-                for (var columnOffset = 0; columnOffset < columnCount; columnOffset++)
-                {
-                    var rawValue = MatrixValue(values, rowOffset, columnOffset, rowCount, columnCount);
-                    var rawFormula = MatrixValue(formulas, rowOffset, columnOffset, rowCount, columnCount);
-                    var value = NormalizeValue(rawValue);
-                    if (value is null && (rawFormula is null || string.Equals(Convert.ToString(rawFormula), string.Empty, StringComparison.Ordinal)))
-                    {
-                        continue;
-                    }
+            string formulaMode;
+            var rows = ReadWorksheetRows(
+                worksheetObject,
+                worksheetCellsObject,
+                startRow,
+                startColumn,
+                rowCount,
+                columnCount,
+                out formulaMode);
 
-                    var rowNumber = startRow + rowOffset;
-                    var columnNumber = startColumn + columnOffset;
-                    var formula = FormulaText(rawFormula, rawValue);
-                    var type = formula is null ? "value" : "formula";
-                    if (inspectSpills && IsSpillResult(worksheetObject, rowNumber, columnNumber, formula is not null))
-                    {
-                        type = "computed";
-                        formula = null;
-                    }
-
-                    cells.Add(new SnapshotCell(columnNumber, type, value, formula));
-                }
-
-                if (cells.Count > 0)
-                {
-                    rows.Add(new SnapshotRow(startRow + rowOffset, cells));
-                }
-            }
-
-            var firstRow = rows.Count == 0 ? 1 : rows.Min(row => row.RowNumber);
-            var lastRow = rows.Count == 0 ? 0 : rows.Max(row => row.RowNumber);
-            var firstColumn = rows.Count == 0 ? 1 : rows.SelectMany(row => row.Cells).Min(cell => cell.ColumnNumber);
-            var lastColumn = rows.Count == 0 ? 0 : rows.SelectMany(row => row.Cells).Max(cell => cell.ColumnNumber);
             return new DiscoveredWorksheetSnapshot(
                 codeName,
                 name,
                 visibility,
-                firstRow,
-                firstColumn,
-                rows.Count == 0 ? 0 : lastRow - firstRow + 1,
-                rows.Count == 0 ? 0 : lastColumn - firstColumn + 1,
+                startRow,
+                startColumn,
+                rowCount,
+                columnCount,
                 formulaMode,
-                rows);
+                rows,
+                Convert.ToInt32(usedRange.Row, System.Globalization.CultureInfo.InvariantCulture),
+                Convert.ToInt32(usedRange.Column, System.Globalization.CultureInfo.InvariantCulture),
+                excelUsedRowCount,
+                excelUsedColumnCount,
+                index);
         }
         finally
         {
-            Release(columnsObject);
-            Release(rowsObject);
-            Release(usedRangeObject);
+            ReleaseDistinct(
+                lastColumnCellObject,
+                firstColumnCellObject,
+                lastRowCellObject,
+                firstRowCellObject,
+                lastUsedCellObject,
+                firstUsedCellObject,
+                columnsObject,
+                rowsObject,
+                worksheetCellsObject,
+                usedRangeObject);
         }
+    }
+
+    private static IReadOnlyList<SnapshotRow> ReadWorksheetRows(
+        object worksheetObject,
+        object worksheetCellsObject,
+        int startRow,
+        int startColumn,
+        int rowCount,
+        int columnCount,
+        out string formulaMode)
+    {
+        dynamic worksheet = worksheetObject;
+        dynamic worksheetCells = worksheetCellsObject;
+        formulaMode = "formula2";
+        var rows = new List<SnapshotRow>();
+        var rowsPerChunk = Math.Max(1, BridgeProtocol.MaxSnapshotChunkCells / columnCount);
+        for (var chunkOffset = 0; chunkOffset < rowCount; chunkOffset += rowsPerChunk)
+        {
+            var chunkRowCount = Math.Min(rowsPerChunk, rowCount - chunkOffset);
+            var chunkStartRow = startRow + chunkOffset;
+            object? firstCellObject = null;
+            object? lastCellObject = null;
+            object? rangeObject = null;
+            try
+            {
+                firstCellObject = worksheetCells.Item(chunkStartRow, startColumn);
+                lastCellObject = worksheetCells.Item(chunkStartRow + chunkRowCount - 1, startColumn + columnCount - 1);
+                rangeObject = worksheet.Range[firstCellObject, lastCellObject];
+                dynamic range = rangeObject;
+                object? values = range.Value2;
+                object? formulas;
+                if (formulaMode == "formula")
+                {
+                    formulas = range.Formula;
+                }
+                else
+                {
+                    try
+                    {
+                        formulas = range.Formula2;
+                    }
+                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+                    {
+                        formulas = range.Formula;
+                        formulaMode = "formula";
+                    }
+                    catch (COMException)
+                    {
+                        formulas = range.Formula;
+                        formulaMode = "formula";
+                    }
+                }
+
+                var inspectSpills = formulaMode == "formula2" && MayContainSpill(rangeObject);
+                for (var rowOffset = 0; rowOffset < chunkRowCount; rowOffset++)
+                {
+                    var cells = new List<SnapshotCell>();
+                    for (var columnOffset = 0; columnOffset < columnCount; columnOffset++)
+                    {
+                        var rawValue = MatrixValue(values, rowOffset, columnOffset, chunkRowCount, columnCount);
+                        var rawFormula = MatrixValue(formulas, rowOffset, columnOffset, chunkRowCount, columnCount);
+                        var value = NormalizeValue(rawValue);
+                        if (value is null && (rawFormula is null || string.Equals(Convert.ToString(rawFormula), string.Empty, StringComparison.Ordinal)))
+                        {
+                            continue;
+                        }
+
+                        var rowNumber = chunkStartRow + rowOffset;
+                        var columnNumber = startColumn + columnOffset;
+                        var formula = FormulaText(rawFormula, rawValue);
+                        var type = formula is null ? "value" : "formula";
+                        if (inspectSpills && IsSpillResult(worksheetObject, rowNumber, columnNumber, formula is not null))
+                        {
+                            type = "computed";
+                            formula = null;
+                        }
+
+                        cells.Add(new SnapshotCell(columnNumber, type, value, formula));
+                    }
+
+                    if (cells.Count > 0)
+                    {
+                        rows.Add(new SnapshotRow(chunkStartRow + rowOffset, cells));
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseDistinct(rangeObject, lastCellObject, firstCellObject);
+            }
+        }
+
+        return rows;
+    }
+
+    private static object? FindContentCell(
+        object rangeObject,
+        object afterCellObject,
+        bool searchByRows,
+        bool findFirst)
+    {
+        const int xlFormulas = -4123;
+        const int xlPart = 2;
+        const int xlByRows = 1;
+        const int xlByColumns = 2;
+        const int xlNext = 1;
+        const int xlPrevious = 2;
+        dynamic range = rangeObject;
+        return range.Find(
+            "*",
+            afterCellObject,
+            xlFormulas,
+            xlPart,
+            searchByRows ? xlByRows : xlByColumns,
+            findFirst ? xlNext : xlPrevious,
+            false,
+            false,
+            false);
+    }
+
+    private static int Coordinate(object cellObject, string property)
+    {
+        dynamic cell = cellObject;
+        return property == "Row"
+            ? Convert.ToInt32(cell.Row, System.Globalization.CultureInfo.InvariantCulture)
+            : Convert.ToInt32(cell.Column, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static object? MatrixValue(object? value, int row, int column, int rowCount, int columnCount)
@@ -873,6 +1045,18 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         if (value is not null && Marshal.IsComObject(value))
         {
             Marshal.FinalReleaseComObject(value);
+        }
+    }
+
+    private static void ReleaseDistinct(params object?[] values)
+    {
+        var released = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var value in values)
+        {
+            if (value is not null && released.Add(value))
+            {
+                Release(value);
+            }
         }
     }
 
