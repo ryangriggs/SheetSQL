@@ -163,7 +163,9 @@ static void TestPairing()
 {
     var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-02T12:00:00Z"));
     var service = new PairingService(clock, () => "12345678", () => "test-token");
+    Equal(0, service.ActiveSessionCount);
     True(service.TryPair("12345678", "https://app.example", out var result, out var failure));
+    Equal(1, service.ActiveSessionCount);
     Equal(PairingFailure.None, failure);
     Equal("test-token", result!.AccessToken);
     True(service.TryValidate("test-token", "https://app.example", out var session));
@@ -259,7 +261,9 @@ static void TestSessionExpiry()
     var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-02T12:00:00Z"));
     var service = new PairingService(clock, () => "12345678", () => "token");
     True(service.TryPair("12345678", "https://app.example", out _, out _));
+    Equal(1, service.ActiveSessionCount);
     clock.Advance(BridgeProtocol.SessionLifetime);
+    Equal(0, service.ActiveSessionCount);
     False(service.TryValidate("token", "https://app.example", out _));
 }
 

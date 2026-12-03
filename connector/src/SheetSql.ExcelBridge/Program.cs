@@ -323,16 +323,17 @@ app.MapPost("/v1/workbooks/{workbookId}/apply", async (
     }
 });
 
-app.Lifetime.ApplicationStarted.Register(() =>
+using var tray = new TrayApplication(pairing, app.Lifetime.StopApplication);
+app.Lifetime.ApplicationStarted.Register(tray.MarkRunning);
+try
 {
-    Console.WriteLine($"SheetSQL Excel Bridge {BridgeProtocol.ConnectorVersion}");
-    Console.WriteLine($"Listening on http://127.0.0.1:{BridgeProtocol.Port}");
-    Console.WriteLine("Browser connection requests display a local Allow/Deny prompt.");
-    Console.WriteLine($"Fallback pairing code: {pairing.PairingCode} (expires {pairing.PairingExpiresAt:O})");
-    Console.WriteLine("Excel discovery, bounded snapshots and previewed cell writes are available. Workbooks are never saved automatically.");
-});
-
-await app.RunAsync();
+    await app.RunAsync();
+}
+catch (Exception exception)
+{
+    tray.ShowStartupError(exception);
+    Environment.ExitCode = 1;
+}
 
 static IResult Preflight(HttpContext context, string methods, bool allowAuthorization)
 {

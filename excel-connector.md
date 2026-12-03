@@ -126,7 +126,7 @@ Each checkpoint should be committed and pushed separately, following the existin
 
 Checkpoint 2 settles the first-release transport choices:
 
-- use a console window first; defer a tray UI;
+- run as a Windows notification-area application with status, fallback-code copy, current-user start-at-login and Exit commands;
 - create fresh in-memory pairing/session state on every connector launch; do not add DPAPI persistence yet;
 - use plain HTTP on explicit IPv4 loopback, relying on the browser's loopback-network permission for public HTTPS origins;
 - keep port `55443` fixed for the first protocol version; and

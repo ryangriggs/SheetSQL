@@ -59,6 +59,18 @@ public sealed class PairingService
 
     public DateTimeOffset PairingExpiresAt => _pairingExpiresAt;
 
+    public int ActiveSessionCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                RemoveExpiredSessions(_timeProvider.GetUtcNow());
+                return _sessions.Count;
+            }
+        }
+    }
+
     public bool TryPair(string? code, string origin, out PairingResult? result, out PairingFailure failure)
     {
         result = null;
