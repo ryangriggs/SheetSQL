@@ -13,8 +13,8 @@ test('documentation contains every published guide and honest Excel write scope'
  for(const name of expected)assert.ok(files.includes(name),`missing docs/${name}`);
  for(const name of ['excel.html']){
   const html=await readFile(resolve(docs,name),'utf8');
-  assert.match(html,/Excel queries and previewed SQL UPDATE, INSERT, logical DELETE and UPSERT writes are available/i,`${name} must identify available Excel features`);
-  assert.match(html,/JavaScript writes are still refused/i,`${name} must identify unavailable Excel writes`);
+  assert.match(html,/Excel queries and previewed SQL and JavaScript writes are available/i,`${name} must identify available Excel features`);
+  assert.match(html,/JavaScript cell assignments, formula writes, insertions and logical deletions/i,`${name} must identify available Excel JavaScript writes`);
   assert.match(html,/never calls Save, SaveAs or Close/i,`${name} must explain no-save behavior`);
  }
 });
@@ -31,6 +31,7 @@ test('JavaScript documentation marks query and staged-write execution available'
  assert.match(html,/orders\.\$insert/);
  assert.match(html,/orders\.\$delete/);
  assert.match(html,/one destination table/);
+ assert.match(html,/Google Sheets and Excel are untouched/);
  assert.doesNotMatch(html,/Not available in the current build/);
 });
 
