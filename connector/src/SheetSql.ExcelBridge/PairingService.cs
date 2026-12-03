@@ -59,6 +59,17 @@ public sealed class PairingService
 
     public DateTimeOffset PairingExpiresAt => _pairingExpiresAt;
 
+    public bool IsPaired
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _used;
+            }
+        }
+    }
+
     public bool TryPair(string? code, string origin, out PairingResult? result, out PairingFailure failure)
     {
         result = null;
@@ -94,18 +105,24 @@ public sealed class PairingService
                 return false;
             }
 
-            var token = _tokenGenerator();
-            if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
+            return CreateSession(origin, now, out result, out failure);
+        }
+    }
+
+    public bool TryApprove(string origin, out PairingResult? result, out PairingFailure failure)
+    {
+        result = null;
+        lock (_gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            RemoveExpiredSessions(now);
+            if (_used)
             {
-                throw new InvalidOperationException("The token generator returned an invalid token.");
+                failure = PairingFailure.AlreadyUsed;
+                return false;
             }
 
-            var session = new BridgeSession(origin, now + BridgeProtocol.SessionLifetime);
-            _sessions[HashToken(token)] = session;
-            _used = true;
-            failure = PairingFailure.None;
-            result = new PairingResult(token, session);
-            return true;
+            return CreateSession(origin, now, out result, out failure);
         }
     }
 
@@ -138,6 +155,26 @@ public sealed class PairingService
         {
             _sessions.Remove(key);
         }
+    }
+
+    private bool CreateSession(
+        string origin,
+        DateTimeOffset now,
+        out PairingResult? result,
+        out PairingFailure failure)
+    {
+        var token = _tokenGenerator();
+        if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
+        {
+            throw new InvalidOperationException("The token generator returned an invalid token.");
+        }
+
+        var session = new BridgeSession(origin, now + BridgeProtocol.SessionLifetime);
+        _sessions[HashToken(token)] = session;
+        _used = true;
+        failure = PairingFailure.None;
+        result = new PairingResult(token, session);
+        return true;
     }
 
     private static bool FixedTimeEquals(string? left, string right)

@@ -15,6 +15,7 @@ test('documentation contains every published guide and honest Excel write scope'
   const html=await readFile(resolve(docs,name),'utf8');
   assert.match(html,/Excel queries and previewed SQL and JavaScript writes are available/i,`${name} must identify available Excel features`);
   assert.match(html,/JavaScript cell assignments, formula writes, insertions and logical deletions/i,`${name} must identify available Excel JavaScript writes`);
+  assert.match(html,/connector-owned Windows Allow\/Deny prompt/i,`${name} must explain local connector approval`);
   assert.match(html,/never calls Save, SaveAs or Close/i,`${name} must explain no-save behavior`);
  }
 });

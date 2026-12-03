@@ -13,6 +13,7 @@ public static class BridgeProtocol
     public const int MaxSnapshotCells = 250_000;
     public const int MaxWriteCells = 10_000;
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
 
@@ -29,6 +30,13 @@ public sealed record HealthResponse(
     string ExcelStatus);
 
 public sealed record PairRequest(string? Code);
+
+public sealed record PairApprovalResponse(
+    string ProtocolVersion,
+    string InstanceId,
+    string RequestId,
+    string Status,
+    DateTimeOffset ExpiresAt);
 
 public sealed record PairResponse(
     string ProtocolVersion,

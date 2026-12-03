@@ -40,6 +40,24 @@ test('Excel bridge pairing persists only the session and validates its bearer to
  assert.equal(new ExcelBridgeClient({storage,fetchImpl:async()=>response({})}).paired,true);
 });
 
+test('Excel bridge waits for explicit local approval without sending a pairing code',async()=>{
+ let storage=new MemoryStorage(),requests=[],polls=0;
+ let client=new ExcelBridgeClient({storage,fetchImpl:async(url,options)=>{
+  requests.push({url,options});
+  if(url.endsWith('/pair'))return response({protocolVersion:'1',instanceId:'one',requestId:'a'.repeat(43),status:'pending',expiresAt:future},202);
+  if(url.includes('/pair/')){
+   polls++;
+   if(polls===1)return response({protocolVersion:'1',instanceId:'one',requestId:'a'.repeat(43),status:'pending',expiresAt:future},202);
+   return response({protocolVersion:'1',instanceId:'one',tokenType:'Bearer',accessToken:'approved-token',expiresAt:future});
+  }
+  throw Error('unexpected request');
+ }});
+ await client.pair();
+ assert.deepEqual(JSON.parse(requests[0].options.body),{});
+ assert.equal(requests[1].options.method,'GET');
+ assert.equal(client.session.accessToken,'approved-token');
+});
+
 test('Excel bridge probe forgets a session when the connector instance changes',async()=>{
  let storage=new MemoryStorage();
  let first=new ExcelBridgeClient({storage,fetchImpl:async()=>response({protocolVersion:'1',instanceId:'old',tokenType:'Bearer',accessToken:'token',expiresAt:future})});

@@ -1,7 +1,7 @@
 # SheetSQL Excel connector — architecture and resumption plan
 
 **Status:** Checkpoints 1 through 4 and the first checkpoint 5 increment implemented on December 2, 2026.
-**Pause point:** Protocol, browser transport, discovery, query snapshots and previewed SQL UPDATE/INSERT/INSERT SELECT/UPSERT writes are complete and live-tested, including formulas, application undo and stale destination-row rejection. Logical DELETE is committed with blank-field guards and awaits live acceptance testing. UPSERT is accepted with configured-key routing, mixed update/insert previews and new-row guards. JavaScript assignments, formula writes, insertions and logical deletions now use the same Excel preview/commit/undo path and await live acceptance testing. Excel edit mode correctly returns a temporary unavailable/busy error until the user commits or cancels the in-progress cell edit. A read-only virtual `_row` column was discussed and explicitly deferred.
+**Pause point:** Protocol, browser transport, discovery, query snapshots and previewed SQL UPDATE/INSERT/INSERT SELECT/UPSERT writes are complete and live-tested, including formulas, application undo and stale destination-row rejection. Logical SQL DELETE is committed with blank-field guards and awaits explicit live acceptance testing. UPSERT is accepted with configured-key routing, mixed update/insert previews and new-row guards. JavaScript assignments, insertions and logical deletions use the same Excel preview/commit/undo path and are live-tested. The connector-owned local approval prompt is implemented with two-minute origin-bound polling and a pairing-code fallback, and awaits live acceptance. Excel edit mode correctly returns a temporary unavailable/busy error until the user commits or cancels the in-progress cell edit. A read-only virtual `_row` column was discussed and explicitly deferred.
 **Repository baseline before this document:** clean working tree at `c56199a` (`JS insert and delete`).
 
 ## 1. Goal
@@ -106,11 +106,11 @@ Before committing to plain HTTP, run an actual browser spike from both the local
 
 Each checkpoint should be committed and pushed separately, following the existing project workflow.
 
-1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, five-minute single-use pairing, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions. No Excel attachment or writes.
+1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, connector-owned Allow/Deny approval with two-minute exact-origin-bound polling, optional five-minute single-use code fallback, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions.
 2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
 3. **Excel discovery — complete:** dedicated serialized STA dispatcher, ROT plus native Excel-window enumeration, opaque/stable instance/workbook/worksheet IDs, authenticated listing, browser selection, DTO/STA tests and a live Windows endpoint smoke test. No cell access or writes.
 4. **Read snapshots — complete:** authenticated opaque-ID snapshot route, bounded bulk `Value2`/`Formula2` reads with `Formula` fallback, formula/computed spill metadata, 1900/1904 date system, physical row/column coordinates, read-only SQL/JavaScript provider integration and live endpoint smoke test. The current combined used-range limit is 250,000 cells per workbook snapshot.
-5. **Previewed writes — SQL UPDATE/INSERT/UPSERT live-tested; logical DELETE committed; JavaScript writes implemented:** values and formulas, exact-cell changesets, browser refresh plus connector-side stale validation, 10,000-cell/2 MB bounded apply, no-save guarantee and application undo. SQL and JavaScript inserts/deletes plus newly inserted UPSERT rows guard every otherwise-unwritten destination field as blank. Logical deletion clears values without shifting rows and protects formula/computed rows. UPSERT routes configured-key conflicts to exact-cell updates while appending new keys. JavaScript assignments, formula writes, insertions and logical deletions reuse the same provider-neutral plans and connector apply route.
+5. **Previewed writes — SQL UPDATE/INSERT/UPSERT and JavaScript assignment/insert/delete live-tested; logical SQL DELETE committed:** values and formulas, exact-cell changesets, browser refresh plus connector-side stale validation, 10,000-cell/2 MB bounded apply, no-save guarantee and application undo. SQL and JavaScript inserts/deletes plus newly inserted UPSERT rows guard every otherwise-unwritten destination field as blank. Logical deletion clears values without shifting rows and protects formula/computed rows. UPSERT routes configured-key conflicts to exact-cell updates while appending new keys. JavaScript writes reuse the same provider-neutral plans and connector apply route.
 6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
 
 ## 9. Exact resumption checklist
@@ -118,8 +118,8 @@ Each checkpoint should be committed and pushed separately, following the existin
 1. Confirm the .NET solution, connector test executable, browser tests and production build pass.
 2. Restart the connector and reconnect the browser because protocol/source changes are not loaded into an already running process.
 3. Live-test logical DELETE, formula/computed-row rejection, stale blank-field rejection and SheetSQL undo against a disposable workbook.
-4. Live-test JavaScript assignment, formula, insert, logical delete, stale rejection and SheetSQL undo behavior against a disposable workbook.
-5. Commit/push the JavaScript Excel write increment after acceptance testing.
+4. Live-test local approval, denial, fallback-code pairing and session recovery from the deployed origin.
+5. Commit/push the local approval increment after acceptance testing.
 6. Never test writes against a valuable workbook. Use a disposable workbook containing values, formulas, dates, blanks and a dynamic-array spill.
 
 ## 10. Product choices

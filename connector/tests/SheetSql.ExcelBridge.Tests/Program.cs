@@ -19,6 +19,7 @@ var tests = new (string Name, Action Run)[]
     ("bearer authorization is parsed strictly", TestBearerTokens),
     ("pairing creates one origin-bound session", TestPairing),
     ("pairing expires and locks after repeated failures", TestPairingLimits),
+    ("local approval creates an origin-bound session and handles denial", TestConnectionApproval),
     ("sessions expire", TestSessionExpiry),
     ("Excel work is serialized on a dedicated STA thread", TestStaDispatcher),
     ("workbook discovery exposes stable opaque identities without paths", TestDiscoveryIdentities),
@@ -192,6 +193,39 @@ static void TestPairingLimits()
     Equal(PairingFailure.Locked, failure);
     False(locked.TryPair("87654321", "https://app.example", out _, out failure));
     Equal(PairingFailure.Locked, failure);
+}
+
+static void TestConnectionApproval()
+{
+    var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-02T12:00:00Z"));
+    var pairing = new PairingService(clock, () => "12345678", () => "approved-token");
+    var approvals = new ConnectionApprovalService(clock, pairing, new FakeApprovalPrompt(true));
+    var started = approvals.Start("https://app.example");
+    Equal(ConnectionApprovalStatus.Pending, started.Status);
+    True(!string.IsNullOrWhiteSpace(started.RequestId));
+    Equal(ConnectionApprovalStatus.NotFound, approvals.Poll(started.RequestId!, "https://attacker.example").Status);
+    ConnectionApprovalResult? approved = null;
+    True(SpinWait.SpinUntil(() =>
+    {
+        approved = approvals.Poll(started.RequestId!, "https://app.example");
+        return approved.Status is not ConnectionApprovalStatus.Pending;
+    }, TimeSpan.FromSeconds(2)));
+    Equal(ConnectionApprovalStatus.Approved, approved!.Status);
+    Equal("approved-token", approved.Pairing!.AccessToken);
+    True(pairing.TryValidate("approved-token", "https://app.example", out _));
+    False(pairing.TryValidate("approved-token", "https://attacker.example", out _));
+
+    var deniedPairing = new PairingService(clock, () => "87654321", () => "denied-token");
+    var deniedApprovals = new ConnectionApprovalService(clock, deniedPairing, new FakeApprovalPrompt(false));
+    var deniedStart = deniedApprovals.Start("https://app.example");
+    ConnectionApprovalResult? denied = null;
+    True(SpinWait.SpinUntil(() =>
+    {
+        denied = deniedApprovals.Poll(deniedStart.RequestId!, "https://app.example");
+        return denied.Status is not ConnectionApprovalStatus.Pending;
+    }, TimeSpan.FromSeconds(2)));
+    Equal(ConnectionApprovalStatus.Denied, denied!.Status);
+    False(deniedPairing.TryValidate("denied-token", "https://app.example", out _));
 }
 
 static void TestSessionExpiry()
@@ -406,6 +440,11 @@ sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     public override DateTimeOffset GetUtcNow() => _now;
 
     public void Advance(TimeSpan duration) => _now += duration;
+}
+
+sealed class FakeApprovalPrompt(bool result) : IConnectionApprovalPrompt
+{
+    public bool Confirm(string origin) => result;
 }
 
 sealed class FakeDiscoverySource(

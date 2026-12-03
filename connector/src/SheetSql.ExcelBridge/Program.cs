@@ -22,6 +22,8 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PairingService>();
+builder.Services.AddSingleton<IConnectionApprovalPrompt, WindowsConnectionApprovalPrompt>();
+builder.Services.AddSingleton<ConnectionApprovalService>();
 builder.Services.AddSingleton<StaDispatcher>();
 builder.Services.AddSingleton<IExcelDiscoverySource, RotExcelDiscoverySource>();
 builder.Services.AddSingleton<ExcelDiscoveryService>();
@@ -32,6 +34,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 var pairing = app.Services.GetRequiredService<PairingService>();
+var approvals = app.Services.GetRequiredService<ConnectionApprovalService>();
 
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
@@ -79,6 +82,9 @@ app.MapGet("/v1/health", (HttpContext context) =>
 app.MapMethods("/v1/pair", ["OPTIONS"], (HttpContext context) =>
     Preflight(context, "POST, OPTIONS", allowAuthorization: false));
 
+app.MapMethods("/v1/pair/{requestId}", ["OPTIONS"], (HttpContext context) =>
+    Preflight(context, "GET, OPTIONS", allowAuthorization: false));
+
 app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
 {
     if (!TryRequestOrigin(context, out var origin))
@@ -87,6 +93,11 @@ app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
     }
 
     AllowOrigin(context, origin, "POST, OPTIONS", allowAuthorization: false);
+    if (string.IsNullOrWhiteSpace(request.Code))
+    {
+        return ApprovalResult(approvals.Start(origin), pairing.InstanceId);
+    }
+
     if (!pairing.TryPair(request.Code, origin, out var result, out var failure))
     {
         return failure switch
@@ -104,6 +115,17 @@ app.MapPost("/v1/pair", (HttpContext context, PairRequest request) =>
         "Bearer",
         result!.AccessToken,
         result.Session.ExpiresAt));
+});
+
+app.MapGet("/v1/pair/{requestId}", (HttpContext context, string requestId) =>
+{
+    if (!TryRequestOrigin(context, out var origin))
+    {
+        return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+    }
+
+    AllowOrigin(context, origin, "GET, OPTIONS", allowAuthorization: false);
+    return ApprovalResult(approvals.Poll(requestId, origin), pairing.InstanceId);
 });
 
 app.MapMethods("/v1/session", ["OPTIONS"], (HttpContext context) =>
@@ -295,7 +317,8 @@ app.Lifetime.ApplicationStarted.Register(() =>
 {
     Console.WriteLine($"SheetSQL Excel Bridge {BridgeProtocol.ConnectorVersion}");
     Console.WriteLine($"Listening on http://127.0.0.1:{BridgeProtocol.Port}");
-    Console.WriteLine($"Pairing code: {pairing.PairingCode} (expires {pairing.PairingExpiresAt:O})");
+    Console.WriteLine("Browser connection requests display a local Allow/Deny prompt.");
+    Console.WriteLine($"Fallback pairing code: {pairing.PairingCode} (expires {pairing.PairingExpiresAt:O})");
     Console.WriteLine("Excel discovery, bounded snapshots and previewed cell writes are available. Workbooks are never saved automatically.");
 });
 
@@ -332,3 +355,27 @@ static IResult Error(int status, string code, string message) =>
     Results.Json(
         new ErrorResponse(BridgeProtocol.Version, new ApiError(code, message)),
         statusCode: status);
+
+static IResult ApprovalResult(ConnectionApprovalResult approval, string instanceId) =>
+    approval.Status switch
+    {
+        ConnectionApprovalStatus.Pending => Results.Json(
+            new PairApprovalResponse(
+                BridgeProtocol.Version,
+                instanceId,
+                approval.RequestId!,
+                "pending",
+                approval.ExpiresAt!.Value),
+            statusCode: StatusCodes.Status202Accepted),
+        ConnectionApprovalStatus.Approved => Results.Json(new PairResponse(
+            BridgeProtocol.Version,
+            instanceId,
+            "Bearer",
+            approval.Pairing!.AccessToken,
+            approval.Pairing.Session.ExpiresAt)),
+        ConnectionApprovalStatus.Denied => Error(403, "connection_denied", "The local connection request was denied."),
+        ConnectionApprovalStatus.Expired => Error(410, "connection_expired", "The local connection request expired. Try again."),
+        ConnectionApprovalStatus.AlreadyUsed => Error(409, "pairing_used", "This connector session has already been granted to another browser tab. Restart the connector to pair again."),
+        ConnectionApprovalStatus.Busy => Error(429, "connection_busy", "Another browser origin already has a pending connection request."),
+        _ => Error(404, "connection_request_not_found", "The local connection request was not found or belongs to another origin.")
+    };

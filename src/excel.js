@@ -22,8 +22,9 @@ export class ExcelBridgeClient {
  async health(){return this.#request('/v1/health',{operation:'health'});}
  async pair(code){
   code=String(code??'').replace(/\s/g,'');
-  if(!/^\d{8}$/.test(code))throw new ExcelBridgeError('Enter the eight-digit code shown by the connector.',{code:'invalid_pairing_code'});
-  const paired=await this.#request('/v1/pair',{operation:'pair',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+  if(code&&!/^\d{8}$/.test(code))throw new ExcelBridgeError('Enter the eight-digit fallback code shown by the connector.',{code:'invalid_pairing_code'});
+  let paired=await this.#request('/v1/pair',{operation:'connection request',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code?{code}:{})});
+  if(paired.status==='pending')paired=await this.#awaitApproval(paired);
   if(paired.protocolVersion!=='1'||paired.tokenType!=='Bearer'||!paired.accessToken)throw new ExcelBridgeError('The connector returned an unsupported pairing response.',{code:'invalid_response'});
   this.session={instanceId:paired.instanceId,accessToken:paired.accessToken,expiresAt:paired.expiresAt};this.#save();
   return paired;
@@ -60,6 +61,15 @@ export class ExcelBridgeClient {
   return {health,session};
  }
  disconnect(){this.session=null;try{this.storage?.removeItem(SESSION_KEY);}catch{}}
+ async #awaitApproval(pending){
+  if(!/^[A-Za-z0-9_-]{32,64}$/.test(String(pending.requestId??''))||!Number.isFinite(Date.parse(pending.expiresAt)))throw new ExcelBridgeError('The connector returned an invalid approval request.',{code:'invalid_response'});
+  while(Date.now()<Date.parse(pending.expiresAt)){
+   await new Promise(resolve=>setTimeout(resolve,400));
+   const result=await this.#request(`/v1/pair/${encodeURIComponent(pending.requestId)}`,{operation:'connection approval'});
+   if(result.status!=='pending')return result;
+  }
+  throw new ExcelBridgeError('The local connection request expired. Try again.',{code:'connection_expired',status:410});
+ }
  async #request(path,{operation,method='GET',headers={},body}={}){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),this.timeoutMs);
   let response;
