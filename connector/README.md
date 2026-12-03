@@ -2,7 +2,7 @@
 
 This directory contains the Windows bridge between SheetSQL and workbooks already open in desktop Excel. It targets `net10.0-windows` and C# 14. A .NET 10 SDK is preferred for development; a newer SDK can also build it when the .NET 10 targeting packs are installed.
 
-The current checkpoint includes secure browser pairing, discovery, bounded bulk `Value2`/`Formula2` snapshots, SQL/JavaScript query integration and previewed SQL UPDATE/INSERT/logical DELETE writes for normal workbooks already open in desktop Excel. Writes validate every expected cell inside the STA operation before applying or clearing entered values/formulas. Inserts and deletes additionally guard unwritten destination cells against concurrent row edits. The connector does **not** save workbooks.
+The current checkpoint includes secure browser pairing, discovery, bounded bulk `Value2`/`Formula2` snapshots, SQL/JavaScript query integration and previewed SQL UPDATE/INSERT/logical DELETE/UPSERT writes for normal workbooks already open in desktop Excel. Writes validate every expected cell inside the STA operation before applying or clearing entered values/formulas. Inserts, deletes and new UPSERT rows additionally guard unwritten destination cells against concurrent row edits. The connector does **not** save workbooks.
 
 ## Build and test
 
@@ -35,7 +35,7 @@ dotnet run --project connector/tests/SheetSql.ExcelBridge.Tests -- --live 123456
 
 The pairing and session endpoints require an HTTP or HTTPS `Origin` header. Tokens are returned once, remain in memory, are restricted to the paired origin and expire after 12 hours or when the process stops. Do not put tokens in URLs or commit them to scripts.
 
-For a real browser check, start Vite and the connector, open SheetSQL, choose **Excel bridge**, and enter the code printed by the connector. Once paired, select a workbook and assign a database alias. SQL and JavaScript reads use a fresh snapshot on every execution. SQL UPDATE, INSERT, INSERT SELECT and logical DELETE writes to writable workbooks require preview and confirmation; UPSERT and JavaScript writes remain disabled. The browser token is retained in that tab's `sessionStorage` so reloads can reconnect; it is discarded when the connector instance changes. Chrome or Edge may ask the user to allow loopback/local-network access for a deployed HTTPS origin. A developer-only browser harness is available at `connector/tests/browser-smoke.html#12345678`; the code stays in the URL fragment and the harness is not part of the production build.
+For a real browser check, start Vite and the connector, open SheetSQL, choose **Excel bridge**, and enter the code printed by the connector. Once paired, select a workbook and assign a database alias. SQL and JavaScript reads use a fresh snapshot on every execution. SQL UPDATE, INSERT, INSERT SELECT, logical DELETE and MySQL-style UPSERT writes to writable workbooks require preview and confirmation; JavaScript writes remain disabled. The browser token is retained in that tab's `sessionStorage` so reloads can reconnect; it is discarded when the connector instance changes. Chrome or Edge may ask the user to allow loopback/local-network access for a deployed HTTPS origin. A developer-only browser harness is available at `connector/tests/browser-smoke.html#12345678`; the code stays in the URL fragment and the harness is not part of the production build.
 
 ## Publish
 
@@ -57,4 +57,4 @@ All Excel automation runs serially on one dedicated STA thread. Discovery combin
 
 Plain HTTP on fixed `127.0.0.1:55443` is the selected transport. It passed real Microsoft Edge health, pairing and authenticated-session tests from both local Vite and the deployed GitHub Pages HTTPS origin. The deployed origin requires the browser's loopback-network permission; no local TLS certificate is required. The first build remains a console application, creates fresh in-memory pairing state on each launch, and publishes only `win-x64`.
 
-The current write checkpoint supports SQL UPDATE, INSERT, INSERT SELECT and logical DELETE, formulas, exact-cell/row-blank stale validation, bounded apply, no-save behavior and application undo. The next increments are UPSERT and JavaScript writes. Do not test writes against valuable workbooks.
+The current write checkpoint supports SQL UPDATE, INSERT, INSERT SELECT, logical DELETE and UPSERT, formulas, exact-cell/row-blank stale validation, bounded apply, no-save behavior and application undo. The next increment is JavaScript writes. Do not test writes against valuable workbooks.
