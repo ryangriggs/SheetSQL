@@ -45,7 +45,7 @@ VALUES (101, 'New');</code></pre><pre><code>INSERT INTO inventory.Main (id, Stat
 SELECT id, 'Imported'
 FROM staging.NewRows;</code></pre><p>Configure a local unique key in the explorer before using MySQL-style UPSERT:</p><pre><code>INSERT INTO inventory.Main (id, Status)
 VALUES (101, 'Reviewed')
-ON DUPLICATE KEY UPDATE Status = VALUES(Status);</code></pre>
+ON DUPLICATE KEY UPDATE Status = VALUES(Status);</code></pre><p>When template detector fields are configured for the destination table, new INSERT and UPSERT records reuse matching physical template rows in worksheet order before appending. Columns omitted from the INSERT list are left untouched, preserving existing formulas and presets. Each inserted record must populate at least one detector field so it becomes visible to queries.</p>
 <h2 id="delete">DELETE</h2><pre><code>DELETE FROM inventory.Main
 WHERE id = 101;</code></pre><p>DELETE clears the record's cell contents without shifting the physical row. Formatting, row positions and formula references remain in place. The resulting blank row is excluded from later SQL snapshots.</p>
 <h2 id="schema">Schema commands</h2><pre><code>SHOW DATABASES;
