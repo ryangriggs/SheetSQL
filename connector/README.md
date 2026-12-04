@@ -2,7 +2,7 @@
 
 This directory contains the Windows bridge between SheetSQL and workbooks already open in desktop Excel. It targets `net10.0-windows` and C# 14. A .NET 10 SDK is preferred for development; a newer SDK can also build it when the .NET 10 targeting packs are installed.
 
-The current checkpoint includes secure browser pairing, discovery, bounded bulk `Value2`/`Formula2` snapshots, source-filtered SELECT reads for configured template tables, SQL/JavaScript query integration and previewed SQL and JavaScript writes for normal workbooks already open in desktop Excel. Writes validate every expected cell inside the STA operation before applying or clearing entered values/formulas. Inserts, deletes and new UPSERT rows additionally guard unwritten destination cells against concurrent row edits. The connector does **not** save workbooks.
+The current checkpoint includes secure browser pairing, discovery, bounded bulk `Value2`/`Formula2` snapshots, source-filtered SELECT reads for configured template tables, SQL/JavaScript query integration and previewed SQL and JavaScript writes for normal workbooks already open in desktop Excel. Writes merge contiguous coordinates into rectangular COM ranges, bulk-read `Formula2`/`Value2` for stale-data validation, then bulk-apply compatible value, formula, literal-string or clear ranges. Inserts, deletes and new UPSERT rows additionally guard unwritten destination cells against concurrent row edits.
 
 ## Build and test
 

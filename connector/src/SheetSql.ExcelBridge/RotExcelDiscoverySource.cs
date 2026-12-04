@@ -7,6 +7,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 {
     private const uint ObjIdNativeObjectModel = 0xFFFFFFF0;
     private static readonly Guid IidDispatch = new("00020400-0000-0000-C000-000000000046");
+    private sealed record CellRangeBlock(int StartRow, int EndRow, int StartColumn, int EndColumn);
+    private enum CellWriteKind { Clear, Value, Formula, LiteralFormulaString }
 
     public IReadOnlyList<DiscoveredWorkbook> Discover()
     {
@@ -257,53 +259,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             }
 
             cellsObject = worksheet.Cells;
-            dynamic cells = cellsObject;
-            foreach (var guard in guards)
-            {
-                object? cellObject = null;
-                try
-                {
-                    cellObject = cells.Item(guard.Row, guard.Column);
-                    if (!Equals(ReadEnteredCell(cellObject), guard.Expected))
-                    {
-                        throw new ExcelWriteConflictException(guard.Row, guard.Column);
-                    }
-                }
-                finally
-                {
-                    Release(cellObject);
-                }
-            }
-            foreach (var change in changes)
-            {
-                object? cellObject = null;
-                try
-                {
-                    cellObject = cells.Item(change.Row, change.Column);
-                    if (!Equals(ReadEnteredCell(cellObject), change.Expected))
-                    {
-                        throw new ExcelWriteConflictException(change.Row, change.Column);
-                    }
-                }
-                finally
-                {
-                    Release(cellObject);
-                }
-            }
-
-            foreach (var change in changes)
-            {
-                object? cellObject = null;
-                try
-                {
-                    cellObject = cells.Item(change.Row, change.Column);
-                    WriteEnteredCell(cellObject, change.Value);
-                }
-                finally
-                {
-                    Release(cellObject);
-                }
-            }
+            ValidateExpectedRanges(worksheet, cellsObject, changes, guards);
+            WriteChangedRanges(worksheet, cellsObject, changes);
         }
         finally
         {
@@ -311,6 +268,178 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             Release(worksheetObject);
             Release(worksheetsObject);
         }
+    }
+
+    private static void ValidateExpectedRanges(
+        dynamic worksheet,
+        object cellsObject,
+        IReadOnlyList<ExcelCellChange> changes,
+        IReadOnlyList<ExcelCellExpectation> guards)
+    {
+        var expected = new Dictionary<(int Row, int Column), EnteredCell?>();
+        foreach (var guard in guards) expected[(guard.Row, guard.Column)] = guard.Expected;
+        foreach (var change in changes) expected[(change.Row, change.Column)] = change.Expected;
+
+        dynamic cells = cellsObject;
+        foreach (var block in BuildRangeBlocks(expected.Keys))
+        {
+            object? firstCellObject = null;
+            object? lastCellObject = null;
+            object? rangeObject = null;
+            try
+            {
+                firstCellObject = cells.Item(block.StartRow, block.StartColumn);
+                lastCellObject = cells.Item(block.EndRow, block.EndColumn);
+                rangeObject = worksheet.Range[firstCellObject, lastCellObject];
+                dynamic range = rangeObject;
+                object? values = range.Value2;
+                object? formulas;
+                try { formulas = range.Formula2; }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { formulas = range.Formula; }
+                catch (COMException) { formulas = range.Formula; }
+
+                var rowCount = block.EndRow - block.StartRow + 1;
+                var columnCount = block.EndColumn - block.StartColumn + 1;
+                for (var rowOffset = 0; rowOffset < rowCount; rowOffset++)
+                for (var columnOffset = 0; columnOffset < columnCount; columnOffset++)
+                {
+                    var coordinate = (block.StartRow + rowOffset, block.StartColumn + columnOffset);
+                    if (!expected.TryGetValue(coordinate, out var expectedValue)) continue;
+                    var actual = EnteredCellFromRaw(
+                        MatrixValue(formulas, rowOffset, columnOffset, rowCount, columnCount),
+                        MatrixValue(values, rowOffset, columnOffset, rowCount, columnCount));
+                    if (!Equals(actual, expectedValue))
+                    {
+                        throw new ExcelWriteConflictException(coordinate.Item1, coordinate.Item2);
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseDistinct(rangeObject, lastCellObject, firstCellObject);
+            }
+        }
+    }
+
+    private static void WriteChangedRanges(
+        dynamic worksheet,
+        object cellsObject,
+        IReadOnlyList<ExcelCellChange> changes)
+    {
+        dynamic cells = cellsObject;
+        foreach (var kindGroup in changes.GroupBy(change => WriteKind(change.Value)))
+        {
+            var byCoordinate = kindGroup.ToDictionary(change => (change.Row, change.Column));
+            foreach (var block in BuildRangeBlocks(byCoordinate.Keys))
+            {
+                object? firstCellObject = null;
+                object? lastCellObject = null;
+                object? rangeObject = null;
+                try
+                {
+                    firstCellObject = cells.Item(block.StartRow, block.StartColumn);
+                    lastCellObject = cells.Item(block.EndRow, block.EndColumn);
+                    rangeObject = worksheet.Range[firstCellObject, lastCellObject];
+                    dynamic range = rangeObject;
+                    if (kindGroup.Key == CellWriteKind.Clear)
+                    {
+                        range.ClearContents();
+                        continue;
+                    }
+
+                    var rowCount = block.EndRow - block.StartRow + 1;
+                    var columnCount = block.EndColumn - block.StartColumn + 1;
+                    object assigned;
+                    if (rowCount == 1 && columnCount == 1)
+                    {
+                        assigned = WriteValue(byCoordinate[(block.StartRow, block.StartColumn)].Value, kindGroup.Key)!;
+                    }
+                    else
+                    {
+                        var matrix = Array.CreateInstance(typeof(object), [rowCount, columnCount], [1, 1]);
+                        for (var rowOffset = 0; rowOffset < rowCount; rowOffset++)
+                        for (var columnOffset = 0; columnOffset < columnCount; columnOffset++)
+                        {
+                            var change = byCoordinate[(block.StartRow + rowOffset, block.StartColumn + columnOffset)];
+                            matrix.SetValue(WriteValue(change.Value, kindGroup.Key), rowOffset + 1, columnOffset + 1);
+                        }
+                        assigned = matrix;
+                    }
+
+                    if (kindGroup.Key == CellWriteKind.Value) range.Value2 = assigned;
+                    else
+                    {
+                        try { range.Formula2 = assigned; }
+                        catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { range.Formula = assigned; }
+                        catch (COMException) { range.Formula = assigned; }
+                    }
+                }
+                finally
+                {
+                    ReleaseDistinct(rangeObject, lastCellObject, firstCellObject);
+                }
+            }
+        }
+    }
+
+    private static IReadOnlyList<CellRangeBlock> BuildRangeBlocks(IEnumerable<(int Row, int Column)> coordinates)
+    {
+        var runs = new List<(int Row, int StartColumn, int EndColumn)>();
+        foreach (var rowGroup in coordinates.GroupBy(item => item.Row).OrderBy(group => group.Key))
+        {
+            var columns = rowGroup.Select(item => item.Column).Order().ToArray();
+            for (var index = 0; index < columns.Length;)
+            {
+                var start = columns[index];
+                var end = start;
+                while (++index < columns.Length && columns[index] == end + 1) end = columns[index];
+                runs.Add((rowGroup.Key, start, end));
+            }
+        }
+
+        var blocks = new List<CellRangeBlock>();
+        foreach (var spanGroup in runs.GroupBy(run => (run.StartColumn, run.EndColumn)))
+        {
+            var rows = spanGroup.Select(run => run.Row).Order().ToArray();
+            for (var index = 0; index < rows.Length;)
+            {
+                var start = rows[index];
+                var end = start;
+                while (++index < rows.Length && rows[index] == end + 1) end = rows[index];
+                blocks.Add(new CellRangeBlock(start, end, spanGroup.Key.StartColumn, spanGroup.Key.EndColumn));
+            }
+        }
+        return blocks.OrderBy(block => block.StartRow).ThenBy(block => block.StartColumn).ToArray();
+    }
+
+    private static CellWriteKind WriteKind(EnteredCell? value) => value switch
+    {
+        null => CellWriteKind.Clear,
+        { FormulaValue: not null } => CellWriteKind.Formula,
+        { StringValue: not null } when value.StringValue.StartsWith('=') => CellWriteKind.LiteralFormulaString,
+        _ => CellWriteKind.Value
+    };
+
+    private static object? WriteValue(EnteredCell? value, CellWriteKind kind) => kind switch
+    {
+        CellWriteKind.Formula => value!.FormulaValue,
+        CellWriteKind.LiteralFormulaString => "'" + value!.StringValue,
+        CellWriteKind.Value => value!.NumberValue ?? (object?)value.StringValue ?? value.BoolValue,
+        _ => null
+    };
+
+    private static EnteredCell? EnteredCellFromRaw(object? formula, object? rawValue)
+    {
+        var formulaText = FormulaText(formula, rawValue);
+        if (formulaText is not null) return new EnteredCell(FormulaValue: formulaText);
+        return NormalizeValue(rawValue) switch
+        {
+            null => null,
+            double number => new EnteredCell(NumberValue: number),
+            bool boolean => new EnteredCell(BoolValue: boolean),
+            string text => new EnteredCell(StringValue: text),
+            var other => new EnteredCell(StringValue: Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture))
+        };
     }
 
     private static EnteredCell? ReadEnteredCell(object cellObject)
@@ -331,20 +460,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         }
 
         object? rawValue = cell.Value2;
-        var formulaText = FormulaText(formula, rawValue);
-        if (formulaText is not null)
-        {
-            return new EnteredCell(FormulaValue: formulaText);
-        }
-
-        return NormalizeValue(rawValue) switch
-        {
-            null => null,
-            double number => new EnteredCell(NumberValue: number),
-            bool boolean => new EnteredCell(BoolValue: boolean),
-            string text => new EnteredCell(StringValue: text),
-            var other => new EnteredCell(StringValue: Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture))
-        };
+        return EnteredCellFromRaw(formula, rawValue);
     }
 
     private static void WriteEnteredCell(object cellObject, EnteredCell? value)

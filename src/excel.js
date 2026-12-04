@@ -55,7 +55,7 @@ export class ExcelBridgeClient {
   if(!/^[a-f0-9]{32}$/i.test(String(worksheetId??'')))throw new ExcelBridgeError('The Excel worksheet identity is invalid. Refresh and preview again.',{code:'invalid_worksheet'});
   if(!Array.isArray(changes)||!changes.length)throw new ExcelBridgeError('At least one Excel cell change is required.',{code:'invalid_write'});
   if(!Array.isArray(guards))throw new ExcelBridgeError('Excel cell guards are invalid.',{code:'invalid_write'});
-  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/apply`,{operation:'Excel write',method:'POST',headers:{Authorization:`Bearer ${this.session.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({worksheetId,changes,guards})});}
+  try{return await this.#request(`/v1/workbooks/${encodeURIComponent(workbookId)}/apply`,{operation:'Excel write',method:'POST',headers:{Authorization:`Bearer ${this.session.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({worksheetId,changes,guards}),timeoutMs:Math.max(this.timeoutMs,120000)});}
   catch(error){if(error.status===401)this.disconnect();throw error;}
  }
  async probe(){

@@ -314,7 +314,7 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 guards);
             return true;
         })
-            .WaitAsync(BridgeProtocol.ExcelOperationTimeout, cancellationToken);
+            .WaitAsync(BridgeProtocol.ExcelWriteTimeout, cancellationToken);
     }
 
     private void RememberWorksheet(

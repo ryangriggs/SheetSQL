@@ -19,6 +19,7 @@ public static class BridgeProtocol
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     public static readonly TimeSpan ExcelOperationTimeout = TimeSpan.FromSeconds(8);
     public static readonly TimeSpan ExcelSnapshotTimeout = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan ExcelWriteTimeout = TimeSpan.FromSeconds(90);
 
     public static string ConnectorVersion =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
