@@ -111,7 +111,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         int worksheetIndex,
         string expectedWorksheetName,
         IReadOnlyList<ExcelCellChange> changes,
-        IReadOnlyList<ExcelCellExpectation> guards)
+        IReadOnlyList<ExcelCellExpectation> guards,
+        TemplateRowsOperation? templateRows = null)
     {
         var separator = workbookKey.IndexOf('\n');
         if (separator <= 0
@@ -144,7 +145,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                 worksheetIndex,
                 expectedWorksheetName,
                 changes,
-                guards))
+                guards,
+                templateRows))
             {
                 throw new ExcelWorkbookNotFoundException();
             }
@@ -161,7 +163,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         int worksheetIndex,
         string expectedWorksheetName,
         IReadOnlyList<ExcelCellChange> changes,
-        IReadOnlyList<ExcelCellExpectation> guards)
+        IReadOnlyList<ExcelCellExpectation> guards,
+        TemplateRowsOperation? templateRows)
     {
         dynamic value = candidate;
         object? applicationObject = null;
@@ -205,7 +208,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                         worksheetIndex,
                         expectedWorksheetName,
                         changes,
-                        guards);
+                        guards,
+                        templateRows);
                     return true;
                 }
                 finally
@@ -229,7 +233,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         int worksheetIndex,
         string expectedWorksheetName,
         IReadOnlyList<ExcelCellChange> changes,
-        IReadOnlyList<ExcelCellExpectation> guards)
+        IReadOnlyList<ExcelCellExpectation> guards,
+        TemplateRowsOperation? templateRows)
     {
         dynamic workbook = workbookObject;
         if (Convert.ToBoolean(workbook.ReadOnly, System.Globalization.CultureInfo.InvariantCulture))
@@ -260,13 +265,73 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 
             cellsObject = worksheet.Cells;
             ValidateExpectedRanges(worksheet, cellsObject, changes, guards);
+            if (templateRows is { Clear: false }) CopyTemplateRows(worksheet, cellsObject, templateRows);
             WriteChangedRanges(worksheet, cellsObject, changes);
+            if (templateRows is { Clear: true }) ClearTemplateRows(worksheet, cellsObject, templateRows);
         }
         finally
         {
             Release(cellsObject);
             Release(worksheetObject);
             Release(worksheetsObject);
+        }
+    }
+
+    private static void CopyTemplateRows(dynamic worksheet, object cellsObject, TemplateRowsOperation operation)
+    {
+        dynamic cells = cellsObject;
+        var destinationRow = operation.DestinationStartRow;
+        var remaining = operation.DestinationRowCount;
+        if (operation.PatternOffset > 0)
+        {
+            var prefix = Math.Min(remaining, operation.PatternRowCount - operation.PatternOffset);
+            CopyRows(worksheet, cells, operation.SourceStartRow + operation.PatternOffset, prefix, destinationRow, prefix);
+            destinationRow += prefix;
+            remaining -= prefix;
+        }
+        var full = remaining - remaining % operation.PatternRowCount;
+        if (full > 0) CopyRows(worksheet, cells, operation.SourceStartRow, operation.PatternRowCount, destinationRow, full);
+        var remainder = remaining - full;
+        if (remainder > 0) CopyRows(worksheet, cells, operation.SourceStartRow, remainder, destinationRow + full, remainder);
+    }
+
+    private static void CopyRows(dynamic worksheet, dynamic cells, int sourceRow, int sourceCount, int destinationRow, int destinationCount)
+    {
+        object? sourceFirst = null, sourceLast = null, sourceRange = null, destinationFirst = null, destinationLast = null, destinationRange = null, found = null;
+        try
+        {
+            sourceFirst = cells.Item(sourceRow, 1);
+            sourceLast = cells.Item(sourceRow + sourceCount - 1, 16_384);
+            sourceRange = worksheet.Range[sourceFirst, sourceLast];
+            destinationFirst = cells.Item(destinationRow, 1);
+            destinationLast = cells.Item(destinationRow + destinationCount - 1, 16_384);
+            destinationRange = worksheet.Range[destinationFirst, destinationLast];
+            found = FindContentCell(destinationRange, destinationFirst, searchByRows: true, findFirst: true);
+            if (found is not null) throw new ExcelWriteConflictException(destinationRow, 1);
+            dynamic source = sourceRange;
+            source.Copy(destinationRange);
+        }
+        finally
+        {
+            ReleaseDistinct(found, destinationRange, destinationLast, destinationFirst, sourceRange, sourceLast, sourceFirst);
+        }
+    }
+
+    private static void ClearTemplateRows(dynamic worksheet, object cellsObject, TemplateRowsOperation operation)
+    {
+        dynamic cells = cellsObject;
+        object? first = null, last = null, rangeObject = null;
+        try
+        {
+            first = cells.Item(operation.DestinationStartRow, 1);
+            last = cells.Item(operation.DestinationStartRow + operation.DestinationRowCount - 1, 16_384);
+            rangeObject = worksheet.Range[first, last];
+            dynamic range = rangeObject;
+            range.Clear();
+        }
+        finally
+        {
+            ReleaseDistinct(rangeObject, last, first);
         }
     }
 

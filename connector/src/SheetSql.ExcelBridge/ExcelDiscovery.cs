@@ -13,7 +13,8 @@ public interface IExcelDiscoverySource
         int worksheetIndex,
         string expectedWorksheetName,
         IReadOnlyList<ExcelCellChange> changes,
-        IReadOnlyList<ExcelCellExpectation> guards);
+        IReadOnlyList<ExcelCellExpectation> guards,
+        TemplateRowsOperation? templateRows = null);
 }
 
 public sealed record DiscoveredWorkbook(
@@ -200,7 +201,7 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                     || sparse.DetectorColumns.Count > 256
                     || sparse.DetectorColumns.Distinct().Count() != sparse.DetectorColumns.Count
                     || sparse.DetectorColumns.Any(column => column is < 1 or > 16_384)
-                    || sparse.TemplateRowLimit is < 0 or > BridgeProtocol.MaxWriteCells)
+                    || sparse.TemplateRowLimit is < 0 or > 1_048_576)
                 {
                     throw new ExcelSnapshotLayoutException("Sparse snapshot settings contain invalid worksheet rows or detector columns.");
                 }
@@ -258,6 +259,7 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         string worksheetId,
         IReadOnlyList<ExcelCellChange> changes,
         IReadOnlyList<ExcelCellExpectation>? guards = null,
+        TemplateRowsOperation? templateRows = null,
         CancellationToken cancellationToken = default)
     {
         guards ??= [];
@@ -304,6 +306,20 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
             ValidateEnteredCell(guard.Expected);
         }
 
+        if (templateRows is not null
+            && (templateRows.SourceStartRow is < 1 or > 1_048_576
+                || templateRows.PatternRowCount is < 1 or > 100
+                || templateRows.DestinationStartRow is < 1 or > 1_048_576
+                || templateRows.DestinationRowCount is < 1
+                || templateRows.PatternOffset < 0
+                || templateRows.PatternOffset >= templateRows.PatternRowCount
+                || (long)templateRows.SourceStartRow + templateRows.PatternRowCount - 1 > 1_048_576
+                || (long)templateRows.DestinationStartRow + templateRows.DestinationRowCount - 1 > 1_048_576
+                || !templateRows.Clear && templateRows.DestinationStartRow <= templateRows.SourceStartRow + templateRows.PatternRowCount - 1))
+        {
+            throw new ExcelWriteValidationException("Template row copy settings are invalid.");
+        }
+
         await dispatcher.InvokeAsync(() =>
         {
             source.ApplyChanges(
@@ -311,7 +327,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 locator.WorksheetIndex,
                 locator.WorksheetName,
                 changes,
-                guards);
+                guards,
+                templateRows);
             return true;
         })
             .WaitAsync(BridgeProtocol.ExcelWriteTimeout, cancellationToken);

@@ -620,7 +620,8 @@ sealed class FakeDiscoverySource(
         int worksheetIndex,
         string expectedWorksheetName,
         IReadOnlyList<ExcelCellChange> changes,
-        IReadOnlyList<ExcelCellExpectation> guards)
+        IReadOnlyList<ExcelCellExpectation> guards,
+        TemplateRowsOperation? templateRows = null)
     {
         ApartmentState = Thread.CurrentThread.GetApartmentState();
         AppliedWorkbookKey = workbookKey;

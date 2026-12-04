@@ -84,7 +84,16 @@ public sealed record SparseWorksheetRequest(
 public sealed record ApplyCellsRequest(
     string? WorksheetId,
     IReadOnlyList<ExcelCellChange>? Changes,
-    IReadOnlyList<ExcelCellExpectation>? Guards = null);
+    IReadOnlyList<ExcelCellExpectation>? Guards = null,
+    TemplateRowsOperation? TemplateRows = null);
+
+public sealed record TemplateRowsOperation(
+    int SourceStartRow,
+    int PatternRowCount,
+    int DestinationStartRow,
+    int DestinationRowCount,
+    int PatternOffset = 0,
+    bool Clear = false);
 
 public sealed record ExcelCellExpectation(
     int Row,
