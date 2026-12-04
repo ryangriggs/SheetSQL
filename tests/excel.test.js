@@ -98,8 +98,13 @@ test('Excel bridge retrieves selected worksheet snapshots with bearer authorizat
  assert.equal(requests.at(-1).options.headers.Authorization,'Bearer snapshot-token');
  await client.snapshot(id,[first],{allowLarge:true});
  assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot?worksheetId=${first}&allowLarge=true`);
+ await client.snapshot(id,[first],{sparse:[{worksheetId:first,headerRow:4,dataStartRow:5,detectorColumns:[2,4]}]});
+ assert.equal(requests.at(-1).url,endpoint+`/v1/workbooks/${id}/snapshot`);
+ assert.equal(requests.at(-1).options.method,'POST');
+ assert.deepEqual(JSON.parse(requests.at(-1).options.body),{worksheets:[{worksheetId:first,headerRow:4,dataStartRow:5,detectorColumns:[2,4]}],allowLarge:false});
  await assert.rejects(()=>client.snapshot('../path',[first]),error=>error.code==='invalid_workbook');
  await assert.rejects(()=>client.snapshot(id,[]),error=>error.code==='invalid_worksheet');
+ await assert.rejects(()=>client.snapshot(id,[first],{sparse:[]}),error=>error.code==='invalid_worksheet');
 });
 
 test('Excel bridge submits bounded typed cell changes with bearer authorization',async()=>{

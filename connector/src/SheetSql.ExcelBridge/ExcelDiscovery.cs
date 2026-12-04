@@ -6,7 +6,8 @@ public interface IExcelDiscoverySource
     DiscoveredWorkbookSnapshot ReadSnapshot(
         string workbookKey,
         IReadOnlyList<int> worksheetIndexes,
-        bool allowLargeSnapshot);
+        bool allowLargeSnapshot,
+        IReadOnlyList<SparseWorksheetRead>? sparseWorksheets = null);
     void ApplyChanges(
         string workbookKey,
         int worksheetIndex,
@@ -45,7 +46,15 @@ public sealed record DiscoveredWorksheetSnapshot(
     int ExcelUsedStartColumn = 1,
     int ExcelUsedRowCount = 0,
     int ExcelUsedColumnCount = 0,
-    int WorksheetIndex = 0);
+    int WorksheetIndex = 0,
+    long ReadCellCount = 0,
+    bool Sparse = false);
+
+public sealed record SparseWorksheetRead(
+    int WorksheetIndex,
+    int HeaderRow,
+    int DataStartRow,
+    IReadOnlyList<int> DetectorColumns);
 
 public sealed record SnapshotRow(int RowNumber, IReadOnlyList<SnapshotCell> Cells);
 
@@ -68,7 +77,8 @@ public sealed record WorksheetSnapshot(
     int ExcelUsedStartRow,
     int ExcelUsedStartColumn,
     int ExcelUsedRowCount,
-    int ExcelUsedColumnCount);
+    int ExcelUsedColumnCount,
+    bool Sparse = false);
 
 public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscoverySource source)
 {
@@ -132,6 +142,7 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         string workbookId,
         IReadOnlyList<string> worksheetIds,
         bool allowLargeSnapshot = false,
+        IReadOnlyList<SparseWorksheetRequest>? sparseWorksheets = null,
         CancellationToken cancellationToken = default)
     {
         string workbookKey;
@@ -166,9 +177,42 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
         }
 
         var indexes = requested.Select(item => item.Locator.WorksheetIndex).ToArray();
-        var discovered = await dispatcher.InvokeAsync(() => source.ReadSnapshot(workbookKey, indexes, allowLargeSnapshot))
+        IReadOnlyList<SparseWorksheetRead>? sparseReads = null;
+        if (sparseWorksheets is not null)
+        {
+            if (sparseWorksheets.Count != requested.Count)
+            {
+                throw new ExcelSnapshotLayoutException("Sparse snapshot settings must be supplied for every requested worksheet.");
+            }
+            var requestedById = requested.ToDictionary(item => item.Id, StringComparer.Ordinal);
+            var seenSparse = new HashSet<string>(StringComparer.Ordinal);
+            var reads = new List<SparseWorksheetRead>(sparseWorksheets.Count);
+            foreach (var sparse in sparseWorksheets)
+            {
+                if (string.IsNullOrWhiteSpace(sparse.WorksheetId)
+                    || !seenSparse.Add(sparse.WorksheetId)
+                    || !requestedById.TryGetValue(sparse.WorksheetId, out var item)
+                    || sparse.HeaderRow is < 1 or > 1_048_576
+                    || sparse.DataStartRow is < 1 or > 1_048_576
+                    || sparse.DetectorColumns is null
+                    || sparse.DetectorColumns.Count < 1
+                    || sparse.DetectorColumns.Count > 256
+                    || sparse.DetectorColumns.Distinct().Count() != sparse.DetectorColumns.Count
+                    || sparse.DetectorColumns.Any(column => column is < 1 or > 16_384))
+                {
+                    throw new ExcelSnapshotLayoutException("Sparse snapshot settings contain invalid worksheet rows or detector columns.");
+                }
+                reads.Add(new SparseWorksheetRead(
+                    item.Locator.WorksheetIndex,
+                    sparse.HeaderRow,
+                    sparse.DataStartRow,
+                    sparse.DetectorColumns));
+            }
+            sparseReads = reads;
+        }
+        var discovered = await dispatcher.InvokeAsync(() => source.ReadSnapshot(workbookKey, indexes, allowLargeSnapshot, sparseReads))
             .WaitAsync(BridgeProtocol.ExcelSnapshotTimeout, cancellationToken);
-        var cellArea = discovered.Worksheets.Sum(sheet => (long)sheet.RowCount * sheet.ColumnCount);
+        var cellArea = discovered.Worksheets.Sum(sheet => sheet.ReadCellCount > 0 ? sheet.ReadCellCount : (long)sheet.RowCount * sheet.ColumnCount);
         if (cellArea > BridgeProtocol.MaxSnapshotCells)
         {
             throw new ExcelSnapshotLimitException(cellArea);
@@ -195,7 +239,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                 sheet.ExcelUsedStartRow,
                 sheet.ExcelUsedStartColumn,
                 sheet.ExcelUsedRowCount,
-                sheet.ExcelUsedColumnCount);
+                sheet.ExcelUsedColumnCount,
+                sheet.Sparse);
         }).ToArray();
         return new WorkbookSnapshot(
             workbookId,
@@ -419,6 +464,11 @@ public sealed class ExcelSnapshotLimitException(
 
 public sealed class ExcelSnapshotConfirmationRequiredException : Exception
 {
+    public ExcelSnapshotConfirmationRequiredException(string worksheetName, long cellCount) : base(
+        $"The requested sparse read of worksheet '{worksheetName}' requires {cellCount} cells, exceeding the recommended maximum of {BridgeProtocol.RecommendedSnapshotCells} cells. Loading it may reduce performance.")
+    {
+    }
+
     public ExcelSnapshotConfirmationRequiredException(
         string worksheetName,
         long cellCount,
@@ -433,3 +483,5 @@ public sealed class ExcelSnapshotConfirmationRequiredException : Exception
     {
     }
 }
+
+public sealed class ExcelSnapshotLayoutException(string message) : Exception(message);

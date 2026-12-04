@@ -378,6 +378,17 @@ static void TestSnapshots()
     Equal(1, targeted.Worksheets.Count);
     Equal("Other", targeted.Worksheets[0].Name);
     Equal(selectedWorkbook.Worksheets[1].Id, targeted.Worksheets[0].Id);
+    var sparse = service.ReadSnapshotAsync(
+        selectedWorkbook.Id,
+        [selectedWorkbook.Worksheets[0].Id],
+        sparseWorksheets: [new SparseWorksheetRequest(
+            selectedWorkbook.Worksheets[0].Id,
+            1,
+            2,
+            [1])]).GetAwaiter().GetResult();
+    Equal(1, source.LastSparseWorksheets?.Count);
+    Equal(1, source.LastSparseWorksheets?[0].DetectorColumns.Single());
+    True(sparse.Worksheets[0].Sparse);
     Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown", [selectedWorkbook.Worksheets[0].Id]).GetAwaiter().GetResult());
 }
 
@@ -532,6 +543,7 @@ sealed class FakeDiscoverySource(
     public string? AppliedWorksheetName { get; private set; }
     public IReadOnlyList<ExcelCellChange>? AppliedChanges { get; private set; }
     public IReadOnlyList<ExcelCellExpectation>? AppliedGuards { get; private set; }
+    public IReadOnlyList<SparseWorksheetRead>? LastSparseWorksheets { get; private set; }
 
     public IReadOnlyList<DiscoveredWorkbook> Discover()
     {
@@ -542,15 +554,24 @@ sealed class FakeDiscoverySource(
     public DiscoveredWorkbookSnapshot ReadSnapshot(
         string workbookKey,
         IReadOnlyList<int> worksheetIndexes,
-        bool allowLargeSnapshot)
+        bool allowLargeSnapshot,
+        IReadOnlyList<SparseWorksheetRead>? sparseWorksheets = null)
     {
         ApartmentState = Thread.CurrentThread.GetApartmentState();
+        LastSparseWorksheets = sparseWorksheets;
         if (snapshot is not null && snapshot.WorkbookKey == workbookKey)
         {
             var selected = snapshot with
             {
                 Worksheets = snapshot.Worksheets
-                    .Select((sheet, index) => sheet with { WorksheetIndex = index + 1 })
+                    .Select((sheet, index) => sheet with
+                    {
+                        WorksheetIndex = index + 1,
+                        Sparse = sparseWorksheets?.Any(item => item.WorksheetIndex == index + 1) == true,
+                        ReadCellCount = sparseWorksheets?.Any(item => item.WorksheetIndex == index + 1) == true
+                            ? Math.Max(1, sheet.Rows.Sum(row => row.Cells.Count))
+                            : sheet.ReadCellCount
+                    })
                     .Where(sheet => worksheetIndexes.Contains(sheet.WorksheetIndex))
                     .ToArray()
             };

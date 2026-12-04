@@ -67,7 +67,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
     public DiscoveredWorkbookSnapshot ReadSnapshot(
         string workbookKey,
         IReadOnlyList<int> worksheetIndexes,
-        bool allowLargeSnapshot)
+        bool allowLargeSnapshot,
+        IReadOnlyList<SparseWorksheetRead>? sparseWorksheets = null)
     {
         var separator = workbookKey.IndexOf('\n');
         if (separator <= 0
@@ -94,7 +95,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 
         try
         {
-            var snapshot = ReadSnapshotCandidate(nativeObject, workbookKey, worksheetIndexes, allowLargeSnapshot);
+            var snapshot = ReadSnapshotCandidate(nativeObject, workbookKey, worksheetIndexes, allowLargeSnapshot, sparseWorksheets);
             return snapshot ?? throw new ExcelWorkbookNotFoundException();
         }
         finally
@@ -389,7 +390,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         object candidate,
         string workbookKey,
         IReadOnlyList<int> worksheetIndexes,
-        bool allowLargeSnapshot)
+        bool allowLargeSnapshot,
+        IReadOnlyList<SparseWorksheetRead>? sparseWorksheets)
     {
         dynamic value = candidate;
         object? applicationObject = null;
@@ -427,7 +429,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                             ?? "Workbook";
                         if (handle.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n" + fullName == workbookKey)
                         {
-                            return ReadWorkbookSnapshot(workbookObject, workbookKey, worksheetIndexes, allowLargeSnapshot);
+                            return ReadWorkbookSnapshot(workbookObject, workbookKey, worksheetIndexes, allowLargeSnapshot, sparseWorksheets);
                         }
                     }
                     finally
@@ -454,7 +456,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         object workbookObject,
         string workbookKey,
         IReadOnlyList<int> worksheetIndexes,
-        bool allowLargeSnapshot)
+        bool allowLargeSnapshot,
+        IReadOnlyList<SparseWorksheetRead>? sparseWorksheets)
     {
         dynamic workbook = workbookObject;
         object? worksheetsObject = null;
@@ -483,8 +486,9 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                 try
                 {
                     worksheetObject = worksheets.Item(index);
-                    var snapshot = ReadWorksheetSnapshot(worksheetObject, index, allowLargeSnapshot);
-                    cellArea += (long)snapshot.RowCount * snapshot.ColumnCount;
+                    var sparse = sparseWorksheets?.SingleOrDefault(item => item.WorksheetIndex == index);
+                    var snapshot = ReadWorksheetSnapshot(worksheetObject, index, allowLargeSnapshot, sparse);
+                    cellArea += snapshot.ReadCellCount > 0 ? snapshot.ReadCellCount : (long)snapshot.RowCount * snapshot.ColumnCount;
                     if (cellArea > BridgeProtocol.MaxSnapshotCells)
                     {
                         throw new ExcelSnapshotLimitException(cellArea);
@@ -513,7 +517,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
     private static DiscoveredWorksheetSnapshot ReadWorksheetSnapshot(
         object worksheetObject,
         int index,
-        bool allowLargeSnapshot)
+        bool allowLargeSnapshot,
+        SparseWorksheetRead? sparse)
     {
         dynamic worksheet = worksheetObject;
         object? usedRangeObject = null;
@@ -582,25 +587,37 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             var lastColumn = Coordinate(lastColumnCellObject, "Column");
             var rowCount = checked(lastRow - startRow + 1);
             var columnCount = checked(lastColumn - startColumn + 1);
-            var cellArea = (long)rowCount * columnCount;
-            if (cellArea > BridgeProtocol.MaxSnapshotCells)
-            {
-                throw new ExcelSnapshotLimitException(cellArea, rowCount, columnCount);
-            }
-            if (!allowLargeSnapshot && cellArea > BridgeProtocol.RecommendedSnapshotCells)
-            {
-                throw new ExcelSnapshotConfirmationRequiredException(name, cellArea, rowCount, columnCount);
-            }
-
             string formulaMode;
-            var rows = ReadWorksheetRows(
-                worksheetObject,
-                worksheetCellsObject,
-                startRow,
-                startColumn,
-                rowCount,
-                columnCount,
-                out formulaMode);
+            IReadOnlyList<SnapshotRow> rows;
+            long readCellCount;
+            if (sparse is null)
+            {
+                readCellCount = (long)rowCount * columnCount;
+                ValidateSnapshotSize(name, readCellCount, rowCount, columnCount, allowLargeSnapshot);
+                rows = ReadWorksheetRows(
+                    worksheetObject,
+                    worksheetCellsObject,
+                    startRow,
+                    startColumn,
+                    rowCount,
+                    columnCount,
+                    out formulaMode);
+            }
+            else
+            {
+                rows = ReadSparseWorksheetRows(
+                    worksheetObject,
+                    worksheetCellsObject,
+                    name,
+                    startRow,
+                    startColumn,
+                    rowCount,
+                    columnCount,
+                    sparse,
+                    allowLargeSnapshot,
+                    out formulaMode,
+                    out readCellCount);
+            }
 
             return new DiscoveredWorksheetSnapshot(
                 codeName,
@@ -616,7 +633,9 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
                 Convert.ToInt32(usedRange.Column, System.Globalization.CultureInfo.InvariantCulture),
                 excelUsedRowCount,
                 excelUsedColumnCount,
-                index);
+                index,
+                readCellCount,
+                sparse is not null);
         }
         finally
         {
@@ -725,6 +744,141 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         }
 
         return rows;
+    }
+
+    private static IReadOnlyList<SnapshotRow> ReadSparseWorksheetRows(
+        object worksheetObject,
+        object worksheetCellsObject,
+        string worksheetName,
+        int startRow,
+        int startColumn,
+        int rowCount,
+        int columnCount,
+        SparseWorksheetRead sparse,
+        bool allowLargeSnapshot,
+        out string formulaMode,
+        out long readCellCount)
+    {
+        var lastRow = checked(startRow + rowCount - 1);
+        var lastColumn = checked(startColumn + columnCount - 1);
+        if (sparse.HeaderRow > lastRow
+            || sparse.DataStartRow < startRow
+            || sparse.DetectorColumns.Any(column => column < startColumn || column > lastColumn))
+        {
+            throw new ExcelSnapshotLayoutException(
+                $"The saved table layout for '{worksheetName}' no longer matches its content rectangle. Reload the table schema.");
+        }
+
+        var merged = new SortedDictionary<int, SortedDictionary<int, SnapshotCell>>();
+        var resultingFormulaMode = "formula2";
+        void ReadAndMerge(int rangeStartRow, int rangeStartColumn, int rangeRowCount, int rangeColumnCount)
+        {
+            if (rangeRowCount < 1 || rangeColumnCount < 1)
+            {
+                return;
+            }
+            var part = ReadWorksheetRows(
+                worksheetObject,
+                worksheetCellsObject,
+                rangeStartRow,
+                rangeStartColumn,
+                rangeRowCount,
+                rangeColumnCount,
+                out var partFormulaMode);
+            if (partFormulaMode == "formula")
+            {
+                resultingFormulaMode = "formula";
+            }
+            foreach (var row in part)
+            {
+                if (!merged.TryGetValue(row.RowNumber, out var cells))
+                {
+                    cells = new SortedDictionary<int, SnapshotCell>();
+                    merged.Add(row.RowNumber, cells);
+                }
+                foreach (var cell in row.Cells)
+                {
+                    cells[cell.ColumnNumber] = cell;
+                }
+            }
+        }
+
+        ReadAndMerge(sparse.HeaderRow, startColumn, 1, columnCount);
+        var scanStartRow = Math.Max(sparse.DataStartRow, startRow);
+        var scanRowCount = scanStartRow > lastRow ? 0 : lastRow - scanStartRow + 1;
+        var activeRows = new SortedSet<int>();
+        foreach (var detectorColumn in sparse.DetectorColumns)
+        {
+            ReadAndMerge(scanStartRow, detectorColumn, scanRowCount, 1);
+            foreach (var row in merged.Keys)
+            {
+                if (row >= scanStartRow
+                    && row <= lastRow
+                    && merged[row].ContainsKey(detectorColumn))
+                {
+                    activeRows.Add(row);
+                }
+            }
+        }
+
+        readCellCount = columnCount
+            + (long)scanRowCount * sparse.DetectorColumns.Count
+            + (long)activeRows.Count * columnCount;
+        ValidateSparseSnapshotSize(worksheetName, readCellCount, allowLargeSnapshot);
+
+        var runStart = 0;
+        var previous = 0;
+        foreach (var row in activeRows)
+        {
+            if (runStart == 0)
+            {
+                runStart = previous = row;
+                continue;
+            }
+            if (row == previous + 1)
+            {
+                previous = row;
+                continue;
+            }
+            ReadAndMerge(runStart, startColumn, previous - runStart + 1, columnCount);
+            runStart = previous = row;
+        }
+        if (runStart != 0)
+        {
+            ReadAndMerge(runStart, startColumn, previous - runStart + 1, columnCount);
+        }
+
+        formulaMode = resultingFormulaMode;
+        return merged.Select(item => new SnapshotRow(item.Key, item.Value.Values.ToArray())).ToArray();
+    }
+
+    private static void ValidateSnapshotSize(
+        string worksheetName,
+        long cellCount,
+        int rowCount,
+        int columnCount,
+        bool allowLargeSnapshot)
+    {
+        if (cellCount > BridgeProtocol.MaxSnapshotCells)
+        {
+            throw new ExcelSnapshotLimitException(cellCount, rowCount, columnCount);
+        }
+        if (!allowLargeSnapshot && cellCount > BridgeProtocol.RecommendedSnapshotCells)
+        {
+            throw new ExcelSnapshotConfirmationRequiredException(worksheetName, cellCount, rowCount, columnCount);
+        }
+    }
+
+    private static void ValidateSparseSnapshotSize(string worksheetName, long cellCount, bool allowLargeSnapshot)
+    {
+        if (cellCount > BridgeProtocol.MaxSnapshotCells)
+        {
+            throw new ExcelSnapshotLimitException(cellCount);
+        }
+        if (!allowLargeSnapshot && cellCount > BridgeProtocol.RecommendedSnapshotCells)
+        {
+            throw new ExcelSnapshotConfirmationRequiredException(worksheetName, cellCount);
+        }
     }
 
     private static object? FindContentCell(

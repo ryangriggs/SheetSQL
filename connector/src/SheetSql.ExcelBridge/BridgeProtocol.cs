@@ -69,6 +69,16 @@ public sealed record WorkbookSnapshotResponse(
     string DateSystem,
     IReadOnlyList<WorksheetSnapshot> Worksheets);
 
+public sealed record SparseSnapshotRequest(
+    IReadOnlyList<SparseWorksheetRequest>? Worksheets,
+    bool AllowLarge = false);
+
+public sealed record SparseWorksheetRequest(
+    string WorksheetId,
+    int HeaderRow,
+    int DataStartRow,
+    IReadOnlyList<int>? DetectorColumns);
+
 public sealed record ApplyCellsRequest(
     string? WorksheetId,
     IReadOnlyList<ExcelCellChange>? Changes,

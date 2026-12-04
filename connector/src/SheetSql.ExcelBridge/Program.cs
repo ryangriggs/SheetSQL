@@ -193,7 +193,7 @@ app.MapGet("/v1/workbooks", async (HttpContext context, ExcelDiscoveryService di
 });
 
 app.MapMethods("/v1/workbooks/{workbookId}/snapshot", ["OPTIONS"], (HttpContext context) =>
-    Preflight(context, "GET, OPTIONS", allowAuthorization: true));
+    Preflight(context, "GET, POST, OPTIONS", allowAuthorization: true));
 
 app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
     HttpContext context,
@@ -216,7 +216,11 @@ app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
     {
         var worksheetIds = context.Request.Query["worksheetId"].Select(value => value ?? string.Empty).ToArray();
         var allowLargeSnapshot = bool.TryParse(context.Request.Query["allowLarge"], out var allowLarge) && allowLarge;
-        var snapshot = await discovery.ReadSnapshotAsync(workbookId, worksheetIds, allowLargeSnapshot, context.RequestAborted);
+        var snapshot = await discovery.ReadSnapshotAsync(
+            workbookId,
+            worksheetIds,
+            allowLargeSnapshot,
+            cancellationToken: context.RequestAborted);
         return Results.Json(new WorkbookSnapshotResponse(
             BridgeProtocol.Version,
             pairing.InstanceId,
@@ -241,6 +245,77 @@ app.MapGet("/v1/workbooks/{workbookId}/snapshot", async (
     catch (ExcelSnapshotConfirmationRequiredException exception)
     {
         return Error(413, "excel_snapshot_confirmation_required", exception.Message);
+    }
+    catch (ExcelSnapshotLayoutException exception)
+    {
+        return Error(409, "excel_snapshot_layout_changed", exception.Message);
+    }
+    catch (TimeoutException)
+    {
+        return Error(503, "excel_busy", "Excel did not respond in time. Finish editing or close modal dialogs, then retry.");
+    }
+    catch (COMException)
+    {
+        return Error(503, "excel_unavailable", "Excel could not read the selected workbook. Finish editing or close modal dialogs, then retry.");
+    }
+});
+
+app.MapPost("/v1/workbooks/{workbookId}/snapshot", async (
+    HttpContext context,
+    string workbookId,
+    SparseSnapshotRequest request,
+    ExcelDiscoveryService discovery) =>
+{
+    if (!TryRequestOrigin(context, out var origin))
+    {
+        return Error(400, "invalid_origin", "A valid HTTP or HTTPS Origin header is required.");
+    }
+
+    AllowOrigin(context, origin, "GET, POST, OPTIONS", allowAuthorization: true);
+    if (!BearerToken.TryParse(context.Request.Headers.Authorization, out var token)
+        || !pairing.TryValidate(token, origin, out _))
+    {
+        return Error(401, "invalid_session", "A valid paired session is required.");
+    }
+
+    try
+    {
+        var sparse = request.Worksheets ?? [];
+        var worksheetIds = sparse.Select(item => item.WorksheetId ?? string.Empty).ToArray();
+        var snapshot = await discovery.ReadSnapshotAsync(
+            workbookId,
+            worksheetIds,
+            request.AllowLarge,
+            sparse,
+            context.RequestAborted);
+        return Results.Json(new WorkbookSnapshotResponse(
+            BridgeProtocol.Version,
+            pairing.InstanceId,
+            snapshot.WorkbookId,
+            snapshot.Name,
+            snapshot.IsReadOnly,
+            snapshot.DateSystem,
+            snapshot.Worksheets));
+    }
+    catch (ExcelWorkbookNotFoundException)
+    {
+        return Error(404, "excel_workbook_not_found", "The selected workbook is no longer open. Refresh workbook discovery.");
+    }
+    catch (ExcelWorksheetNotFoundException)
+    {
+        return Error(404, "excel_worksheet_not_found", "Select one or more worksheets from the selected workbook and retry.");
+    }
+    catch (ExcelSnapshotLimitException exception)
+    {
+        return Error(413, "excel_snapshot_limit", exception.Message);
+    }
+    catch (ExcelSnapshotConfirmationRequiredException exception)
+    {
+        return Error(413, "excel_snapshot_confirmation_required", exception.Message);
+    }
+    catch (ExcelSnapshotLayoutException exception)
+    {
+        return Error(409, "excel_snapshot_layout_changed", exception.Message);
     }
     catch (TimeoutException)
     {
