@@ -385,9 +385,11 @@ static void TestSnapshots()
             selectedWorkbook.Worksheets[0].Id,
             1,
             2,
-            [1])]).GetAwaiter().GetResult();
+            [1],
+            3)]).GetAwaiter().GetResult();
     Equal(1, source.LastSparseWorksheets?.Count);
     Equal(1, source.LastSparseWorksheets?[0].DetectorColumns.Single());
+    Equal(3, source.LastSparseWorksheets?[0].TemplateRowLimit);
     True(sparse.Worksheets[0].Sparse);
     Throws<ExcelWorkbookNotFoundException>(() => service.ReadSnapshotAsync("unknown", [selectedWorkbook.Worksheets[0].Id]).GetAwaiter().GetResult());
 }

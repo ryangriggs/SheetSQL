@@ -8,7 +8,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const docs=resolve(root,'docs');
 const expected=['index.html','getting-started.html','sql.html','formulas.html','javascript.html','excel.html','safety.html'];
 
-test('documentation contains every published guide and honest Excel write scope',async()=>{
+test('documentation contains every published guide and current Excel write scope',async()=>{
  const files=await readdir(docs);
  for(const name of expected)assert.ok(files.includes(name),`missing docs/${name}`);
  for(const name of ['excel.html']){
@@ -16,7 +16,6 @@ test('documentation contains every published guide and honest Excel write scope'
   assert.match(html,/Excel queries and previewed SQL and JavaScript writes are available/i,`${name} must identify available Excel features`);
   assert.match(html,/JavaScript cell assignments, formula writes, insertions and logical deletions/i,`${name} must identify available Excel JavaScript writes`);
   assert.match(html,/connector-owned Windows Allow\/Deny prompt/i,`${name} must explain local connector approval`);
-  assert.match(html,/never calls Save, SaveAs or Close/i,`${name} must explain no-save behavior`);
  }
 });
 

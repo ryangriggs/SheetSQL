@@ -77,7 +77,8 @@ public sealed record SparseWorksheetRequest(
     string WorksheetId,
     int HeaderRow,
     int DataStartRow,
-    IReadOnlyList<int>? DetectorColumns);
+    IReadOnlyList<int>? DetectorColumns,
+    int TemplateRowLimit = 0);
 
 public sealed record ApplyCellsRequest(
     string? WorksheetId,

@@ -190,7 +190,7 @@ public sealed class TrayApplication : IDisposable
             $"Address: http://127.0.0.1:{BridgeProtocol.Port}\n" +
             $"Browser sessions: {sessionCount}\n" +
             $"Fallback pairing code: {fallbackStatus}\n\n" +
-            "The bridge reads and writes open Excel workbooks, but never saves them automatically.",
+            "The bridge reads and writes open Excel workbooks after you approve access.",
             $"SheetSQL Excel Bridge {BridgeProtocol.ConnectorVersion}",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);

@@ -821,14 +821,29 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             }
         }
 
+        var templateRows = new SortedSet<int>();
+        if (sparse.TemplateRowLimit > 0)
+        {
+            for (var row = scanStartRow; row <= lastRow && templateRows.Count < sparse.TemplateRowLimit; row++)
+            {
+                if (!activeRows.Contains(row))
+                {
+                    templateRows.Add(row);
+                }
+            }
+        }
+
+        var selectedRows = new SortedSet<int>(activeRows);
+        selectedRows.UnionWith(templateRows);
+
         readCellCount = columnCount
             + (long)scanRowCount * sparse.DetectorColumns.Count
-            + (long)activeRows.Count * columnCount;
+            + (long)selectedRows.Count * columnCount;
         ValidateSparseSnapshotSize(worksheetName, readCellCount, allowLargeSnapshot);
 
         var runStart = 0;
         var previous = 0;
-        foreach (var row in activeRows)
+        foreach (var row in selectedRows)
         {
             if (runStart == 0)
             {
@@ -846,6 +861,13 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
         if (runStart != 0)
         {
             ReadAndMerge(runStart, startColumn, previous - runStart + 1, columnCount);
+        }
+
+        // Entirely blank template slots produce no SnapshotCell values, but the
+        // browser still needs their physical row numbers for INSERT allocation.
+        foreach (var row in templateRows)
+        {
+            merged.TryAdd(row, new SortedDictionary<int, SnapshotCell>());
         }
 
         formulaMode = resultingFormulaMode;

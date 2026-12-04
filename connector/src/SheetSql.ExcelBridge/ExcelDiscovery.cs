@@ -54,7 +54,8 @@ public sealed record SparseWorksheetRead(
     int WorksheetIndex,
     int HeaderRow,
     int DataStartRow,
-    IReadOnlyList<int> DetectorColumns);
+    IReadOnlyList<int> DetectorColumns,
+    int TemplateRowLimit = 0);
 
 public sealed record SnapshotRow(int RowNumber, IReadOnlyList<SnapshotCell> Cells);
 
@@ -198,7 +199,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                     || sparse.DetectorColumns.Count < 1
                     || sparse.DetectorColumns.Count > 256
                     || sparse.DetectorColumns.Distinct().Count() != sparse.DetectorColumns.Count
-                    || sparse.DetectorColumns.Any(column => column is < 1 or > 16_384))
+                    || sparse.DetectorColumns.Any(column => column is < 1 or > 16_384)
+                    || sparse.TemplateRowLimit is < 0 or > BridgeProtocol.MaxWriteCells)
                 {
                     throw new ExcelSnapshotLayoutException("Sparse snapshot settings contain invalid worksheet rows or detector columns.");
                 }
@@ -206,7 +208,8 @@ public sealed class ExcelDiscoveryService(StaDispatcher dispatcher, IExcelDiscov
                     item.Locator.WorksheetIndex,
                     sparse.HeaderRow,
                     sparse.DataStartRow,
-                    sparse.DetectorColumns));
+                    sparse.DetectorColumns,
+                    sparse.TemplateRowLimit));
             }
             sparseReads = reads;
         }

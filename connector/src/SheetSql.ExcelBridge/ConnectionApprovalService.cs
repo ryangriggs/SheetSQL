@@ -35,8 +35,7 @@ public sealed class WindowsConnectionApprovalPrompt : IConnectionApprovalPrompt
     public bool Confirm(string origin)
     {
         var message = $"Allow this website to connect to the local SheetSQL Excel bridge?\n\n{origin}\n\n"
-            + "Allowing access lets this site read and modify open Excel workbooks until the session expires or the bridge closes. "
-            + "SheetSQL will not save workbooks automatically.";
+            + "Allowing access lets this site read and modify open Excel workbooks until the session expires or the bridge closes. ";
         return MessageBoxW(
             nint.Zero,
             message,

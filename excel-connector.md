@@ -6,7 +6,7 @@
 
 ## 1. Goal
 
-Add live SQL and JavaScript access to workbooks already open in desktop Microsoft Excel. Excel tables must participate alongside Google Sheets sources in the existing `tables` collection and temporary SQL database model. Reads return current calculated values and formula metadata. Previewed writes update the open workbook itself, use the existing stale-data validation and application undo principles, and never silently save the workbook.
+Add live SQL and JavaScript access to workbooks already open in desktop Microsoft Excel. Excel tables must participate alongside Google Sheets sources in the existing `tables` collection and temporary SQL database model. Reads return current calculated values and formula metadata. Previewed writes update the open workbook itself, use the existing stale-data validation and application undo principles.
 
 This is not an `.xlsx` file importer, an Office.js task-pane add-in, a VSTO add-in or a process that opens a second hidden copy of the user's workbook. The bridge must attach to a running Excel instance and let the user select the intended open workbook.
 
@@ -19,7 +19,6 @@ This is not an `.xlsx` file importer, an Office.js task-pane add-in, a VSTO add-
 - Excel integration: Windows COM automation against running Excel, not Office.js and not Node.js/winax.
 - Local endpoint: loopback only, tentatively `127.0.0.1:55443`; never bind `0.0.0.0`, a LAN interface or a public interface.
 - Excel access: serialize every COM operation through one dedicated STA thread. Web-request threads must never manipulate Excel COM objects directly.
-- Workbook behavior: never call `Save`, `SaveAs` or close a workbook implicitly. The user retains control of Excel's save/discard prompts.
 - Formula/value behavior: read calculated values through `Value2` and formulas through `Formula2` where supported. Provider-neutral cells remain `blank`, `value`, `formula` or `computed`. Writes deliberately choose a value or formula interface rather than inserting formula text as a literal.
 - Reuse the browser application's existing local SQL/JavaScript engine, preview, formula placeholders, stale-plan rejection and undo journal. Do not move query execution into the connector.
 
@@ -52,6 +51,8 @@ The executable will contain two deliberately separated subsystems:
 2. An Excel automation service owns a dedicated STA thread and queues all COM work onto that thread. It discovers Excel through the Windows Running Object Table (ROT), enumerates open workbooks, reads ranges and applies validated changes.
 
 The connector must account for multiple Excel processes. A simple `Excel.Application` active-object lookup may attach to an unintended instance. Workbook discovery should enumerate ROT/monikers and return opaque connector-generated workbook IDs. The browser selects an explicit workbook; API clients must not send arbitrary filesystem paths or COM monikers back as authority.
+
+Opaque workbook and worksheet IDs belong to one connector process. After fresh approval of a restarted connector, discovery conservatively rebinds saved aliases and table options when the workbook name and selected worksheet names have exactly one match. Missing or duplicate matches remain untouched and are reported to the user.
 
 Release COM references deterministically and avoid retaining short-lived `Range`, `Worksheet` or enumeration objects. Connector shutdown must release its references without closing Excel. COM calls can block while Excel is busy or showing a modal dialog, so operations need cancellation/timeout reporting without unsafe thread termination.
 
@@ -101,7 +102,6 @@ Before committing to plain HTTP, run an actual browser spike from both the local
 - Apply values and formulas through the appropriate Excel property. Preserve unrelated formatting, validation, notes, formulas and cells.
 - JavaScript/SQL logical deletion clears selected row values without physically shifting rows, matching current Google behavior.
 - Application undo is a compensating write after verifying the expected post-commit state. Excel's native Undo stack may be cleared or otherwise affected by automation; do not promise integration with Ctrl+Z.
-- Do not save the workbook automatically after apply or undo.
 
 ## 8. Incremental implementation checkpoints
 
@@ -110,8 +110,8 @@ Each checkpoint should be committed and pushed separately, following the existin
 1. **Protocol and process skeleton — complete:** .NET 10 solution, IPv4-loopback-only Kestrel host, versioned health endpoint, connector-owned Allow/Deny approval with two-minute exact-origin-bound polling, optional five-minute single-use code fallback, exact-origin-bound in-memory sessions, bounded requests, structured errors, tests, Windows CI and build/publish instructions.
 2. **Transport/browser spike — complete:** browser diagnostic/client, per-tab session recovery, CORS corrections, explicit loopback address-space requests and real Edge tests from local Vite and deployed GitHub Pages HTTPS. Plain loopback HTTP was retained; deployed HTTPS prompts for loopback-network permission.
 3. **Excel discovery — complete:** dedicated serialized STA dispatcher, ROT plus native Excel-window enumeration, opaque/stable instance/workbook/worksheet IDs, authenticated listing, browser selection, DTO/STA tests and a live Windows endpoint smoke test. No cell access or writes.
-4. **Read snapshots — complete, with sparse SELECT extension awaiting live acceptance:** authenticated opaque-ID snapshot routes require explicit worksheet IDs and use chunked `Value2`/`Formula2` reads with `Formula` fallback, formula/computed spill metadata, 1900/1904 date system and physical coordinates. Unselected worksheets are not read. SQL pre-scan requests only referenced enabled worksheets. For configured Excel SELECT tables, the POST route scans detector columns and reads full-width cells only for active row runs; full snapshots remain in use for mutations and JavaScript. The recommended transferred-cell threshold is 250,000 cells and requires explicit user approval to exceed; the combined hard ceiling is 2,000,000 cells and each COM chunk is at most 100,000 cells.
-5. **Previewed writes — SQL UPDATE/INSERT/UPSERT and JavaScript assignment/insert/delete live-tested; logical SQL DELETE committed:** values and formulas, exact-cell changesets, browser refresh plus connector-side stale validation, 10,000-cell/2 MB bounded apply, no-save guarantee and application undo. SQL and JavaScript inserts, including new UPSERT records, reuse configured template slots before appending. Omitted formulas and preset cells are preserved and guarded at commit; ordinary appended rows guard otherwise-unwritten fields as blank. Logical deletion clears values without shifting rows and protects formula/computed rows. UPSERT routes configured-key conflicts to exact-cell updates. JavaScript writes reuse the same provider-neutral plans and connector apply route.
+4. **Read snapshots — complete, with sparse SELECT extension awaiting live acceptance:** authenticated opaque-ID snapshot routes require explicit worksheet IDs and use chunked `Value2`/`Formula2` reads with `Formula` fallback, formula/computed spill metadata, 1900/1904 date system and physical coordinates. Unselected worksheets are not read. SQL pre-scan requests only referenced enabled worksheets. For configured Excel SELECT and INSERT/UPSERT tables, the POST route scans detector columns and reads full-width cells for active row runs; insert previews request only the required number of reusable template slots. Full snapshots remain in use for UPDATE, DELETE and JavaScript. The recommended transferred-cell threshold is 250,000 cells and requires explicit user approval to exceed; the combined hard ceiling is 2,000,000 cells and each COM chunk is at most 100,000 cells.
+5. **Previewed writes — SQL UPDATE/INSERT/UPSERT and JavaScript assignment/insert/delete live-tested; logical SQL DELETE committed:** values and formulas, exact-cell changesets, browser refresh plus connector-side stale validation, 10,000-cell/2 MB bounded apply and application undo. SQL inserts, including new UPSERT records, lazily hydrate and reuse only the required configured template slots before appending. JavaScript inserts currently use full snapshots. Omitted formulas and preset cells are preserved and guarded at commit; ordinary appended rows guard otherwise-unwritten fields as blank. Logical deletion clears values without shifting rows and protects formula/computed rows. UPSERT routes configured-key conflicts to exact-cell updates. JavaScript writes reuse the same provider-neutral plans and connector apply route.
 6. **Hardening and packaging:** multiple Excel processes, busy/modal Excel, workbook closure/rename, timeouts, large ranges, crash recovery, signing/installer or portable distribution, end-user docs and disposable-workbook acceptance tests.
 
 ## 9. Exact resumption checklist
