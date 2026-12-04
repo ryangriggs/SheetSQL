@@ -297,7 +297,8 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
 
     private static void CopyRows(dynamic worksheet, dynamic cells, int sourceRow, int sourceCount, int destinationRow, int destinationCount)
     {
-        object? sourceFirst = null, sourceLast = null, sourceRange = null, destinationFirst = null, destinationLast = null, destinationRange = null, found = null;
+        object? sourceFirst = null, sourceLast = null, sourceRange = null, destinationFirst = null, destinationLast = null, destinationRange = null;
+        object? seedLast = null, seedRange = null, found = null;
         try
         {
             sourceFirst = cells.Item(sourceRow, 1);
@@ -309,11 +310,24 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             found = FindContentCell(destinationRange, destinationFirst, searchByRows: true, findFirst: true);
             if (found is not null) throw new ExcelWriteConflictException(destinationRow, 1);
             dynamic source = sourceRange;
-            source.Copy(destinationRange);
+            if (sourceCount == destinationCount)
+            {
+                source.Copy(destinationRange);
+                return;
+            }
+
+            // Excel Range.Copy does not reliably repeat a smaller source into a
+            // larger destination. Seed one equal-sized pattern, then ask Excel to
+            // repeat it natively, preserving formulas, values, and formatting.
+            seedLast = cells.Item(destinationRow + sourceCount - 1, 16_384);
+            seedRange = worksheet.Range[destinationFirst, seedLast];
+            source.Copy(seedRange);
+            dynamic seed = seedRange;
+            seed.AutoFill(destinationRange, 1); // xlFillCopy
         }
         finally
         {
-            ReleaseDistinct(found, destinationRange, destinationLast, destinationFirst, sourceRange, sourceLast, sourceFirst);
+            ReleaseDistinct(found, seedRange, seedLast, destinationRange, destinationLast, destinationFirst, sourceRange, sourceLast, sourceFirst);
         }
     }
 
