@@ -280,32 +280,52 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
     private static void CopyTemplateRows(dynamic worksheet, object cellsObject, TemplateRowsOperation operation)
     {
         dynamic cells = cellsObject;
+        var lastColumn = TemplateLastColumn(worksheet);
         var destinationRow = operation.DestinationStartRow;
         var remaining = operation.DestinationRowCount;
         if (operation.PatternOffset > 0)
         {
             var prefix = Math.Min(remaining, operation.PatternRowCount - operation.PatternOffset);
-            CopyRows(worksheet, cells, operation.SourceStartRow + operation.PatternOffset, prefix, destinationRow, prefix);
+            CopyRows(worksheet, cells, operation.SourceStartRow + operation.PatternOffset, prefix, destinationRow, prefix, lastColumn);
             destinationRow += prefix;
             remaining -= prefix;
         }
         var full = remaining - remaining % operation.PatternRowCount;
-        if (full > 0) CopyRows(worksheet, cells, operation.SourceStartRow, operation.PatternRowCount, destinationRow, full);
+        if (full > 0) CopyRows(worksheet, cells, operation.SourceStartRow, operation.PatternRowCount, destinationRow, full, lastColumn);
         var remainder = remaining - full;
-        if (remainder > 0) CopyRows(worksheet, cells, operation.SourceStartRow, remainder, destinationRow + full, remainder);
+        if (remainder > 0) CopyRows(worksheet, cells, operation.SourceStartRow, remainder, destinationRow + full, remainder, lastColumn);
     }
 
-    private static void CopyRows(dynamic worksheet, dynamic cells, int sourceRow, int sourceCount, int destinationRow, int destinationCount)
+    private static int TemplateLastColumn(dynamic worksheet)
+    {
+        object? usedRangeObject = null, columnsObject = null;
+        try
+        {
+            usedRangeObject = worksheet.UsedRange;
+            dynamic usedRange = usedRangeObject;
+            columnsObject = usedRange.Columns;
+            dynamic columns = columnsObject;
+            var firstColumn = Convert.ToInt32(usedRange.Column, System.Globalization.CultureInfo.InvariantCulture);
+            var columnCount = Convert.ToInt32(columns.Count, System.Globalization.CultureInfo.InvariantCulture);
+            return Math.Clamp(checked(firstColumn + columnCount - 1), 1, 16_384);
+        }
+        finally
+        {
+            ReleaseDistinct(columnsObject, usedRangeObject);
+        }
+    }
+
+    private static void CopyRows(dynamic worksheet, dynamic cells, int sourceRow, int sourceCount, int destinationRow, int destinationCount, int lastColumn)
     {
         object? sourceFirst = null, sourceLast = null, sourceRange = null, destinationFirst = null, destinationLast = null, destinationRange = null;
         object? seedLast = null, seedRange = null, found = null;
         try
         {
             sourceFirst = cells.Item(sourceRow, 1);
-            sourceLast = cells.Item(sourceRow + sourceCount - 1, 16_384);
+            sourceLast = cells.Item(sourceRow + sourceCount - 1, lastColumn);
             sourceRange = worksheet.Range[sourceFirst, sourceLast];
             destinationFirst = cells.Item(destinationRow, 1);
-            destinationLast = cells.Item(destinationRow + destinationCount - 1, 16_384);
+            destinationLast = cells.Item(destinationRow + destinationCount - 1, lastColumn);
             destinationRange = worksheet.Range[destinationFirst, destinationLast];
             found = FindContentCell(destinationRange, destinationFirst, searchByRows: true, findFirst: true);
             if (found is not null) throw new ExcelWriteConflictException(destinationRow, 1);
@@ -319,7 +339,7 @@ public sealed class RotExcelDiscoverySource : IExcelDiscoverySource
             // Excel Range.Copy does not reliably repeat a smaller source into a
             // larger destination. Seed one equal-sized pattern, then ask Excel to
             // repeat it natively, preserving formulas, values, and formatting.
-            seedLast = cells.Item(destinationRow + sourceCount - 1, 16_384);
+            seedLast = cells.Item(destinationRow + sourceCount - 1, lastColumn);
             seedRange = worksheet.Range[destinationFirst, seedLast];
             source.Copy(seedRange);
             dynamic seed = seedRange;

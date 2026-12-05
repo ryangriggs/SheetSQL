@@ -393,9 +393,10 @@ app.MapPost("/v1/workbooks/{workbookId}/apply", async (
     {
         return Error(503, "excel_busy", "Excel did not respond in time. Finish editing or close modal dialogs, then retry.");
     }
-    catch (COMException)
+    catch (COMException exception)
     {
-        return Error(503, "excel_write_uncertain", "Excel could not complete the write. The outcome may be partial; inspect the workbook before retrying.");
+        var code = $"0x{exception.ErrorCode:X8}";
+        return Error(503, "excel_write_uncertain", $"Excel could not complete the write ({code}): {exception.Message} The outcome may be partial; inspect the workbook before retrying.");
     }
 });
 

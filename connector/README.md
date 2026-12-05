@@ -47,6 +47,8 @@ dotnet publish connector/src/SheetSql.ExcelBridge -c Release -r win-x64 --self-c
 
 The output is under `connector/src/SheetSql.ExcelBridge/bin/Release/net10.0-windows/win-x64/publish/`. Do not commit `bin`, `obj` or published executables.
 
+Development workflow: the bridge executable must be stopped before publishing. If the standard publish executable is locked, stop and ask the tester to close the running bridge; do not publish an alternate copy or use a second output directory, because multiple executables make it unclear which bridge version is running.
+
 Self-contained publishing restores Microsoft's runtime and linker packs from the official NuGet.org source declared in `connector/NuGet.Config`. Ordinary framework-dependent builds use the locally installed .NET 10 targeting packs.
 
 ## Security boundary
