@@ -19,7 +19,7 @@ Run the development connector:
 dotnet run --project connector/src/SheetSql.ExcelBridge
 ```
 
-It binds only to `http://127.0.0.1:55443` and runs as a Windows notification-area application. A browser connection request opens a connector-owned Windows Allow/Deny prompt showing the exact requesting origin. Each approved request creates an independent origin-bound session, so refreshed pages, additional tabs and other approved origins can connect without restarting the process. The tray menu shows status and active-session count, copies the five-minute single-use fallback code, toggles current-user start-at-login and exits the bridge.
+It binds only to `http://127.0.0.1:55443` and runs as a Windows notification-area application with the SheetSQL spreadsheet/database icon. A browser connection request opens a connector-owned Windows Allow/Deny prompt showing the exact requesting origin. Each approved request creates an independent origin-bound session, so refreshed pages, additional tabs and other approved origins can connect without restarting the process. The tray menu shows status and active-session count, copies the five-minute single-use fallback code, toggles current-user start-at-login and exits the bridge.
 
 Check the non-sensitive health response:
 

@@ -17,6 +17,7 @@ public sealed class TrayApplication : IDisposable
     private SynchronizationContext? _uiContext;
     private ApplicationContext? _applicationContext;
     private NotifyIcon? _notifyIcon;
+    private Icon? _applicationIcon;
     private ToolStripMenuItem? _statusItem;
     private ToolStripMenuItem? _copyCodeItem;
     private ToolStripMenuItem? _startupItem;
@@ -104,10 +105,11 @@ public sealed class TrayApplication : IDisposable
             _applicationContext = new ApplicationContext();
 
             var menu = BuildMenu();
+            _applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             _notifyIcon = new NotifyIcon
             {
                 ContextMenuStrip = menu,
-                Icon = SystemIcons.Application,
+                Icon = _applicationIcon ?? SystemIcons.Application,
                 Text = "SheetSQL Excel Bridge — starting",
                 Visible = true
             };
@@ -118,6 +120,8 @@ public sealed class TrayApplication : IDisposable
 
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
+            _applicationIcon?.Dispose();
+            _applicationIcon = null;
             menu.Dispose();
             synchronizationContext.Dispose();
         }
